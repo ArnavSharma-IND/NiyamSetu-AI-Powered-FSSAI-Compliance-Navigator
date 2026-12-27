@@ -22,78 +22,78 @@
     <rect x="0.75" y="0.75" width="1198.5" height="266.5" rx="13.25" fill="none" stroke="#F0A24C" stroke-opacity="0.2" stroke-width="1.5"/>
 
     <!-- Zone Labels -->
-    <rect x="34" y="20" width="236" height="22" rx="11" fill="#23180F" stroke="#5A3418" stroke-width="1"/>
-    <text x="152" y="34.5" text-anchor="middle" fill="#B6997A" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">UNCONFIRMED · PROPOSE ONLY</text>
+    <rect x="34" y="20" width="528" height="22" rx="11" fill="#23180F" stroke="#5A3418" stroke-width="1"/>
+    <text x="298" y="34.5" text-anchor="middle" fill="#B6997A" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">UNCONFIRMED · PROPOSE ONLY</text>
 
-    <rect x="340" y="20" width="826" height="22" rx="11" fill="#1C150E" stroke="#F0A24C" stroke-opacity="0.38" stroke-width="1"/>
-    <text x="753" y="34.5" text-anchor="middle" fill="#F0A24C" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">CONFIRMED FACTS ONLY · DETERMINISTIC AUTHORITY</text>
+    <rect x="638" y="20" width="528" height="22" rx="11" fill="#1C150E" stroke="#F0A24C" stroke-opacity="0.38" stroke-width="1"/>
+    <text x="902" y="34.5" text-anchor="middle" fill="#F0A24C" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">CONFIRMED FACTS ONLY · DETERMINISTIC AUTHORITY</text>
 
-    <!-- Trust Boundary Divider -->
-    <line x1="305" y1="20" x2="305" y2="246" stroke="#F0A24C" stroke-opacity="0.55" stroke-width="1.6" stroke-dasharray="5 5"/>
-    <rect x="275" y="218" width="60" height="20" rx="10" fill="#2E1B0C" stroke="#F0A24C" stroke-opacity="0.75" stroke-width="1"/>
-    <text x="305" y="231.5" text-anchor="middle" fill="#FFD496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" letter-spacing="0.8">GATE</text>
+    <!-- Trust Boundary Divider (Human Confirmation Gate between CONFIRM and DECIDE) -->
+    <line x1="600" y1="20" x2="600" y2="213" stroke="#F0A24C" stroke-opacity="0.58" stroke-width="1.6" stroke-dasharray="5 5"/>
+    <rect x="570" y="213" width="60" height="19" rx="9.5" fill="#2E1B0C" stroke="#F0A24C" stroke-opacity="0.78" stroke-width="1"/>
+    <text x="600" y="226" text-anchor="middle" fill="#FFD496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" letter-spacing="0.8">GATE</text>
 
     <!-- Step 1: SPEAK -->
     <g transform="translate(34, 62)">
-      <rect x="4" y="6" width="236" height="148" rx="12" fill="#000000" fill-opacity="0.4"/>
-      <rect x="0" y="0" width="236" height="148" rx="12" fill="url(#wfCard)" stroke="#5A3418" stroke-width="1.2"/>
+      <rect x="4" y="6" width="244" height="148" rx="12" fill="#000000" fill-opacity="0.4"/>
+      <rect x="0" y="0" width="244" height="148" rx="12" fill="url(#wfCard)" stroke="#5A3418" stroke-width="1.2"/>
       <text x="20" y="30" fill="#F0A24C" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="1.2">01</text>
       <text x="20" y="54" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="700">SPEAK</text>
       <text x="20" y="76" fill="#ADADAD" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12">Voice, typed text, or</text>
       <text x="20" y="93" fill="#ADADAD" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12">PDF / image uploads.</text>
-      <rect x="20" y="110" width="196" height="22" rx="6" fill="#231912"/>
-      <text x="118" y="124.5" text-anchor="middle" fill="#D4A676" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">Web Speech · pypdfium2 · OCR</text>
+      <rect x="18" y="110" width="208" height="22" rx="6" fill="#231912"/>
+      <text x="122" y="124.5" text-anchor="middle" fill="#D4A676" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">Web Speech · pypdfium2 · OCR</text>
     </g>
 
     <!-- Connector 1 -> 2 -->
-    <line x1="274" y1="136" x2="334" y2="136" stroke="url(#wfAmber)" stroke-width="2.2"/>
-    <polygon points="332,130 342,136 332,142" fill="#F0A24C"/>
+    <line x1="282" y1="136" x2="308" y2="136" stroke="#F0A24C" stroke-width="2.2" stroke-linecap="round"/>
+    <polygon points="306,130 316,136 306,142" fill="#F0A24C"/>
 
     <!-- Step 2: CONFIRM -->
-    <g transform="translate(344, 62)">
-      <rect x="4" y="6" width="248" height="148" rx="12" fill="#000000" fill-opacity="0.4"/>
-      <rect x="0" y="0" width="248" height="148" rx="12" fill="url(#wfCard)" stroke="#F0A24C" stroke-opacity="0.58" stroke-width="1.3"/>
+    <g transform="translate(318, 62)">
+      <rect x="4" y="6" width="244" height="148" rx="12" fill="#000000" fill-opacity="0.4"/>
+      <rect x="0" y="0" width="244" height="148" rx="12" fill="url(#wfCard)" stroke="#F0A24C" stroke-opacity="0.58" stroke-width="1.3"/>
       <text x="20" y="30" fill="#F0A24C" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="1.2">02</text>
       <text x="20" y="54" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="700">CONFIRM</text>
       <text x="20" y="76" fill="#ADADAD" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12">Edit, confirm, reject, or</text>
       <text x="20" y="93" fill="#ADADAD" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12">resolve conflicting facts.</text>
-      <rect x="20" y="110" width="208" height="22" rx="6" fill="#281C11"/>
-      <text x="124" y="124.5" text-anchor="middle" fill="#FFD08E" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">Atomic SQLite · 409 Guard</text>
+      <rect x="18" y="110" width="208" height="22" rx="6" fill="#281C11"/>
+      <text x="122" y="124.5" text-anchor="middle" fill="#FFD08E" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">Atomic SQLite · 409 Guard</text>
     </g>
 
-    <!-- Connector 2 -> 3 -->
-    <line x1="596" y1="136" x2="626" y2="136" stroke="url(#wfAmber)" stroke-width="2.2"/>
-    <polygon points="624,130 634,136 624,142" fill="#F0A24C"/>
+    <!-- Connector 2 -> 3 (crosses Human Confirmation Gate) -->
+    <line x1="566" y1="136" x2="628" y2="136" stroke="#F0A24C" stroke-width="2.2" stroke-linecap="round"/>
+    <polygon points="626,130 636,136 626,142" fill="#F0A24C"/>
 
     <!-- Step 3: DECIDE -->
-    <g transform="translate(636, 62)">
-      <rect x="4" y="6" width="248" height="148" rx="12" fill="#000000" fill-opacity="0.4"/>
-      <rect x="0" y="0" width="248" height="148" rx="12" fill="url(#wfCard)" stroke="#F0A24C" stroke-opacity="0.82" stroke-width="1.4"/>
+    <g transform="translate(638, 62)">
+      <rect x="4" y="6" width="244" height="148" rx="12" fill="#000000" fill-opacity="0.4"/>
+      <rect x="0" y="0" width="244" height="148" rx="12" fill="url(#wfCard)" stroke="#F0A24C" stroke-opacity="0.82" stroke-width="1.4"/>
       <text x="20" y="30" fill="#FFD08E" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="1.2">03</text>
       <text x="20" y="54" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="700">DECIDE</text>
       <text x="20" y="76" fill="#ADADAD" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12">Pure Python evaluator over</text>
       <text x="20" y="93" fill="#ADADAD" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12">verified YAML rules only.</text>
-      <rect x="20" y="110" width="208" height="22" rx="6" fill="#312011"/>
-      <text x="124" y="124.5" text-anchor="middle" fill="#FFD496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">7 VERIFIED · Zero LLM / eval()</text>
+      <rect x="18" y="110" width="208" height="22" rx="6" fill="#312011"/>
+      <text x="122" y="124.5" text-anchor="middle" fill="#FFD496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">7 VERIFIED · Zero LLM / eval()</text>
     </g>
 
     <!-- Connector 3 -> 4 -->
-    <line x1="888" y1="136" x2="914" y2="136" stroke="url(#wfAmber)" stroke-width="2.2"/>
-    <polygon points="912,130 922,136 912,142" fill="#F0A24C"/>
+    <line x1="886" y1="136" x2="912" y2="136" stroke="#F0A24C" stroke-width="2.2" stroke-linecap="round"/>
+    <polygon points="910,130 920,136 910,142" fill="#F0A24C"/>
 
     <!-- Step 4: PREPARE -->
-    <g transform="translate(924, 62)">
-      <rect x="4" y="6" width="242" height="148" rx="12" fill="#000000" fill-opacity="0.4"/>
-      <rect x="0" y="0" width="242" height="148" rx="12" fill="url(#wfCard)" stroke="url(#wfAmber)" stroke-width="1.4"/>
+    <g transform="translate(922, 62)">
+      <rect x="4" y="6" width="244" height="148" rx="12" fill="#000000" fill-opacity="0.4"/>
+      <rect x="0" y="0" width="244" height="148" rx="12" fill="url(#wfCard)" stroke="url(#wfAmber)" stroke-width="1.4"/>
       <text x="20" y="30" fill="#FFD08E" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="1.2">04</text>
       <text x="20" y="54" fill="#FFD496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="700">PREPARE</text>
       <text x="20" y="76" fill="#ADADAD" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12">Readiness pack, checklist,</text>
       <text x="20" y="93" fill="#ADADAD" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12">P1–P5 plan &amp; citations.</text>
-      <rect x="20" y="110" width="202" height="22" rx="6" fill="#312011"/>
-      <text x="121" y="124.5" text-anchor="middle" fill="#FFD496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">FTS5 Official Clauses · Draft</text>
+      <rect x="18" y="110" width="208" height="22" rx="6" fill="#312011"/>
+      <text x="122" y="124.5" text-anchor="middle" fill="#FFD496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600">FTS5 Official Clauses · Draft</text>
     </g>
 
     <!-- Bottom footnote -->
-    <text x="600" y="246" text-anchor="middle" fill="#7B7B7B" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5">Missing, conflicting, or unresolved inputs (e.g., UQ-003) safely route to NEEDS_CLARIFICATION or ESCALATE — never guessed.</text>
+    <text x="600" y="251" text-anchor="middle" fill="#7B7B7B" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5">Missing, conflicting, or unresolved inputs (e.g., UQ-003) safely route to NEEDS_CLARIFICATION or ESCALATE — never guessed.</text>
   </g>
 </svg>
