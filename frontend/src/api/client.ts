@@ -151,6 +151,39 @@ export interface EvaluationDiff {
   reason: string | null;
 }
 
+export interface ChecklistTaskItem extends RequirementItem {
+  completed: boolean;
+}
+
+export interface ChecklistResponse {
+  session_id: string;
+  items: ChecklistTaskItem[];
+  completed_count: number;
+  total_count: number;
+}
+
+export interface ActionPlanItem {
+  action_id: string;
+  title: string;
+  reason: string;
+  priority: number;
+  related_ref: string;
+  status: "pending" | "completed";
+  next_step: string;
+}
+
+export interface AuditEvent {
+  session_id: string;
+  event: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface HistoryResponse {
+  session_id: string;
+  events: AuditEvent[];
+}
+
 export interface EvaluationResult {
   pathway: Pathway;
   verdict_decided: boolean;
@@ -314,6 +347,32 @@ export function evaluateSession(sessionId: string): Promise<EvaluationResult> {
   return requestJson<EvaluationResult>(`/sessions/${encodeURIComponent(sessionId)}/evaluate`, {
     method: "POST",
   });
+}
+
+export function fetchChecklist(sessionId: string): Promise<ChecklistResponse> {
+  return requestJson<ChecklistResponse>(`/sessions/${encodeURIComponent(sessionId)}/checklist`);
+}
+
+export function updateChecklistTask(
+  sessionId: string,
+  requirementId: string,
+  completed: boolean,
+): Promise<ChecklistResponse> {
+  return requestJson<ChecklistResponse>(
+    `/sessions/${encodeURIComponent(sessionId)}/checklist/${encodeURIComponent(requirementId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ completed }),
+    },
+  );
+}
+
+export function fetchActionPlan(sessionId: string): Promise<ActionPlanItem[]> {
+  return requestJson<ActionPlanItem[]>(`/sessions/${encodeURIComponent(sessionId)}/action-plan`);
+}
+
+export function fetchSessionHistory(sessionId: string): Promise<HistoryResponse> {
+  return requestJson<HistoryResponse>(`/sessions/${encodeURIComponent(sessionId)}/history`);
 }
 
 export async function deleteSession(sessionId: string): Promise<void> {

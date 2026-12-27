@@ -263,3 +263,71 @@ class EvaluationResult(BaseModel):
         "Readiness guidance only, not a government approval or legal advice. "
         "Nothing is submitted to FSSAI or FoSCoS."
     )
+
+
+class ReadinessSummaryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str
+    readiness_status: Literal["READY_FOR_PREPARATION", "NEEDS_CLARIFICATION", "ESCALATE"]
+    pathway: Pathway | None = None
+    verdict_decided: bool
+    rule_version: str
+    business_activity: str | None = None
+    confirmed_facts: list[FactRecord] = Field(default_factory=list)
+    reason: str
+    next_question: str | None = None
+    unresolved_questions: list[str] = Field(default_factory=list)
+    matched_rule_ids: list[str] = Field(default_factory=list)
+    sources: list[SourceReference] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    recommended_next_action: str
+    guidance_disclaimer: str = (
+        "Readiness guidance only, not an approval. Nothing is submitted to FSSAI or FoSCoS."
+    )
+
+
+class ChecklistTaskItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    requirement_id: str
+    label: str
+    status: RequirementStatus
+    reason: str
+    source_id: str
+    rule_id: str
+    completed: bool = False
+
+
+class ChecklistTaskUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    completed: bool
+
+
+class ChecklistResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str
+    items: list[ChecklistTaskItem]
+    completed_count: int
+    total_count: int
+
+
+class ActionPlanItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action_id: str
+    title: str
+    reason: str
+    priority: int
+    related_ref: str
+    status: Literal["pending", "completed"]
+    next_step: str
+
+
+class HistoryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str
+    events: list[AuditEvent]

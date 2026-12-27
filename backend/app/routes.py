@@ -15,6 +15,10 @@ from app import db
 from app.engine import evaluate_facts, load_ruleset
 from app.extract import CandidateFact, extract_candidate_facts
 from app.models import (
+    ActionPlanItem,
+    AuditEvent,
+    ChecklistResponse,
+    ChecklistTaskUpdateRequest,
     DocumentProcessResponse,
     EvaluationDiff,
     EvaluationResult,
@@ -25,7 +29,9 @@ from app.models import (
     FactPatchRequest,
     FactRecord,
     FactStatus,
+    HistoryResponse,
     Pathway,
+    ReadinessSummaryResponse,
     SessionCreateRequest,
     SessionResponse,
     SessionState,
@@ -33,6 +39,7 @@ from app.models import (
     TextInputResponse,
     UploadedDocumentResponse,
 )
+from app.pack import build_action_plan, build_checklist_items, build_readiness_summary
 
 ALLOWED_FACT_KEYS = {
     "annual_turnover_inr",
@@ -620,6 +627,116 @@ def evaluate_session(
     db.update_session_state(conn, session_id, next_state.value)
 
     return result
+
+
+@router.get("/sessions/{session_id}/readiness", response_model=ReadinessSummaryResponse)
+def get_readiness_summary(
+    session_id: str,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> ReadinessSummaryResponse:
+    session = db.get_session(conn, session_id)
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+
+    facts = [
+        FactRecord(
+            key=row["key"],
+            value=row["value"],
+            origin=FactOrigin(row["origin"]),
+            status=FactStatus(row["status"]),
+        )
+        for row in db.list_facts(conn, session_id)
+    ]
+    latest_eval = db.get_latest_evaluation(conn, session_id)
+    source_ids = latest_eval["results"].get("source_ids", []) if latest_eval else []
+    sources = resolve_source_references(conn, source_ids)
+    return build_readiness_summary(
+        session_id=session_id,
+        rule_version=session["rule_version"],
+        facts=facts,
+        latest_eval=latest_eval,
+        sources=sources,
+    )
+
+
+@router.get("/sessions/{session_id}/checklist", response_model=ChecklistResponse)
+def get_checklist(
+    session_id: str,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> ChecklistResponse:
+    if db.get_session(conn, session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    latest_eval = db.get_latest_evaluation(conn, session_id)
+    completed_ids = db.list_completed_checklist_tasks(conn, session_id)
+    items = build_checklist_items(latest_eval, completed_ids)
+    return ChecklistResponse(
+        session_id=session_id,
+        items=items,
+        completed_count=sum(1 for item in items if item.completed),
+        total_count=len(items),
+    )
+
+
+@router.patch(
+    "/sessions/{session_id}/checklist/{requirement_id}",
+    response_model=ChecklistResponse,
+)
+def update_checklist_task(
+    session_id: str,
+    requirement_id: str,
+    payload: ChecklistTaskUpdateRequest,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> ChecklistResponse:
+    if db.get_session(conn, session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    latest_eval = db.get_latest_evaluation(conn, session_id)
+    if latest_eval is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No evaluation found for session.")
+    valid_ids = {r["requirement_id"] for r in latest_eval["results"].get("requirements", [])}
+    if requirement_id not in valid_ids:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Checklist requirement not found.")
+
+    db.set_checklist_task_completed(conn, session_id, requirement_id, payload.completed)
+    completed_ids = db.list_completed_checklist_tasks(conn, session_id)
+    items = build_checklist_items(latest_eval, completed_ids)
+    return ChecklistResponse(
+        session_id=session_id,
+        items=items,
+        completed_count=sum(1 for item in items if item.completed),
+        total_count=len(items),
+    )
+
+
+@router.get("/sessions/{session_id}/action-plan", response_model=list[ActionPlanItem])
+def get_action_plan(
+    session_id: str,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> list[ActionPlanItem]:
+    if db.get_session(conn, session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    facts = [
+        FactRecord(
+            key=row["key"],
+            value=row["value"],
+            origin=FactOrigin(row["origin"]),
+            status=FactStatus(row["status"]),
+        )
+        for row in db.list_facts(conn, session_id)
+    ]
+    latest_eval = db.get_latest_evaluation(conn, session_id)
+    completed_ids = db.list_completed_checklist_tasks(conn, session_id)
+    return build_action_plan(facts, latest_eval, completed_ids)
+
+
+@router.get("/sessions/{session_id}/history", response_model=HistoryResponse)
+def get_session_history(
+    session_id: str,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> HistoryResponse:
+    if db.get_session(conn, session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    events = [AuditEvent(**e) for e in db.list_audit_events(conn, session_id)]
+    return HistoryResponse(session_id=session_id, events=events)
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)

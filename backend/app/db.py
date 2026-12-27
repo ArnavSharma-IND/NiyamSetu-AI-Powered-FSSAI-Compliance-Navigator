@@ -159,6 +159,15 @@ def init_db(conn: sqlite3.Connection) -> None:
             FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_fact_provenance_session_id ON fact_provenance(session_id);
+
+        CREATE TABLE IF NOT EXISTS checklist_tasks (
+            session_id TEXT NOT NULL,
+            requirement_id TEXT NOT NULL,
+            completed INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (session_id, requirement_id),
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
         """
     )
     # Safe idempotent migration for pre-4.1 SQLite files.
@@ -360,6 +369,41 @@ def delete_session(conn: sqlite3.Connection, session_id: str) -> bool:
     cursor = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
     conn.commit()
     return cursor.rowcount > 0
+
+
+def list_completed_checklist_tasks(conn: sqlite3.Connection, session_id: str) -> set[str]:
+    rows = conn.execute(
+        "SELECT requirement_id FROM checklist_tasks WHERE session_id = ? AND completed = 1",
+        (session_id,),
+    ).fetchall()
+    return {str(row["requirement_id"]) for row in rows}
+
+
+def set_checklist_task_completed(
+    conn: sqlite3.Connection,
+    session_id: str,
+    requirement_id: str,
+    completed: bool,
+) -> None:
+    """Persist user preparation-task completion without touching facts or evaluations."""
+    now = utc_now_iso()
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO checklist_tasks (session_id, requirement_id, completed, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(session_id, requirement_id) DO UPDATE SET
+                completed = excluded.completed,
+                updated_at = excluded.updated_at
+            """,
+            (session_id, requirement_id, 1 if completed else 0, now),
+        )
+        record_audit(
+            conn,
+            session_id,
+            "checklist_task_updated",
+            {"requirement_id": requirement_id, "completed": completed},
+        )
 
 
 def create_uploaded_document(

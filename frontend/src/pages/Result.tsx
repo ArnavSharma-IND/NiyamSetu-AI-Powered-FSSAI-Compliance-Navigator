@@ -1,7 +1,8 @@
-import { EvaluationResult, Pathway } from "../api/client";
+import { ActionPlanItem, EvaluationResult, Pathway } from "../api/client";
 
 interface ResultProps {
   result: EvaluationResult;
+  actionPlan?: ActionPlanItem[];
   onEditFacts: () => void;
   onViewChecklist: () => void;
 }
@@ -36,7 +37,7 @@ function pathwayStyle(pathway: Pathway): { badge: string; label: string } {
   }
 }
 
-export function Result({ result, onEditFacts, onViewChecklist }: ResultProps) {
+export function Result({ result, actionPlan = [], onEditFacts, onViewChecklist }: ResultProps) {
   const style = pathwayStyle(result.pathway);
 
   return (
@@ -127,6 +128,38 @@ export function Result({ result, onEditFacts, onViewChecklist }: ResultProps) {
           </button>
         </div>
       </div>
+
+      {actionPlan.length > 0 && (
+        <div className="ns-card rounded-2xl p-6 sm:p-8">
+          <p className="text-xs font-medium uppercase tracking-widest text-[#F0A24C]">
+            Prioritized action plan
+          </p>
+          <p className="mt-1 text-xs text-[#ADADAD]">
+            Suggested preparation order only. Completing actions does not guarantee FSSAI approval.
+          </p>
+          <ol className="mt-4 space-y-3">
+            {actionPlan.slice(0, 6).map((act) => (
+              <li key={act.action_id} className="rounded-xl border border-white/10 bg-black/25 p-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-white">
+                    P{act.priority} · {act.title}
+                  </span>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] uppercase ${
+                      act.status === "completed"
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                        : "border-white/15 text-[#ADADAD]"
+                    }`}
+                  >
+                    {act.status}
+                  </span>
+                </div>
+                <p className="mt-1 text-[#ADADAD]">{act.next_step}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
 
       {/* Official Source References */}
       <div className="ns-card rounded-2xl p-6 sm:p-8">

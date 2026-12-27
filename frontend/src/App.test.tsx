@@ -488,4 +488,115 @@ describe("NiyamSetu Frontend Journey", () => {
     fireEvent.click(screen.getByRole("button", { name: /Confirm remove/i }));
     await waitFor(() => expect(screen.queryByText(/sample\.pdf/i)).not.toBeInTheDocument());
   });
+
+  it("renders action plan, toggles checklist task completion & reversal, and shows session history", async () => {
+    const toggled: boolean[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const target = String(url);
+      if (target.endsWith("/health")) {
+        return mockJsonResponse({ status: "ok", service: "niyamsetu-api", version: "0.2.0" });
+      }
+      if (target.endsWith("/sessions") && init?.method === "POST") {
+        return mockJsonResponse(
+          { id: "s6", language: "en", state: "COLLECT", rule_version: "2026.04.01-v1", created_at: "2026-12-27T00:00:00Z" },
+          201,
+        );
+      }
+      if (target.endsWith("/sessions/s6/text")) {
+        return mockJsonResponse({
+          session_id: "s6",
+          transcript: "Snacks 6 crore",
+          proposed_facts: [{ key: "annual_turnover_inr", value: 60000000, origin: "typed", status: "proposed" }],
+          state: "CONFIRM",
+          message: "Review",
+        });
+      }
+      if (target.endsWith("/sessions/s6/facts")) {
+        return mockJsonResponse([{ key: "annual_turnover_inr", value: 60000000, origin: "typed", status: "confirmed" }]);
+      }
+      if (target.endsWith("/sessions/s6/evaluate")) {
+        return mockJsonResponse({
+          pathway: "STATE",
+          verdict_decided: true,
+          rule_version: "2026.04.01-v1",
+          matched_rule_ids: ["RULE-002", "RULE-012"],
+          source_ids: ["SRC-003", "SRC-001"],
+          sources: [],
+          reason: "Turnover in State band.",
+          next_question: null,
+          unresolved_questions: [],
+          notes: [],
+          requirements: [
+            { requirement_id: "FORM-B-08", label: "Water analysis report", status: "applicable", reason: "Schedule 2 Annexure-2", source_id: "SRC-001", rule_id: "RULE-012" },
+          ],
+          diff: null,
+          guidance_disclaimer: "Readiness guidance only, not an approval.",
+        });
+      }
+      if (target.endsWith("/sessions/s6/action-plan")) {
+        return mockJsonResponse([
+          {
+            action_id: "ACT-REQ-FORM-B-08",
+            title: "Prepare: Water analysis report",
+            reason: "Schedule 2 Annexure-2",
+            priority: 4,
+            related_ref: "FORM-B-08",
+            status: toggled.length > 0 && toggled[toggled.length - 1] ? "completed" : "pending",
+            next_step: "Keep this document ready.",
+          },
+        ]);
+      }
+      if (target.endsWith("/sessions/s6/checklist") && (!init?.method || init.method === "GET")) {
+        return mockJsonResponse({
+          session_id: "s6",
+          items: [
+            { requirement_id: "FORM-B-08", label: "Water analysis report", status: "applicable", reason: "Schedule 2 Annexure-2", source_id: "SRC-001", rule_id: "RULE-012", completed: false },
+          ],
+          completed_count: 0,
+          total_count: 1,
+        });
+      }
+      if (target.endsWith("/sessions/s6/checklist/FORM-B-08") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as { completed: boolean };
+        toggled.push(body.completed);
+        return mockJsonResponse({
+          session_id: "s6",
+          items: [
+            { requirement_id: "FORM-B-08", label: "Water analysis report", status: "applicable", reason: "Schedule 2 Annexure-2", source_id: "SRC-001", rule_id: "RULE-012", completed: body.completed },
+          ],
+          completed_count: body.completed ? 1 : 0,
+          total_count: 1,
+        });
+      }
+      if (target.endsWith("/sessions/s6/history")) {
+        return mockJsonResponse({
+          session_id: "s6",
+          events: [
+            { session_id: "s6", event: "evaluation_recorded", payload: {}, created_at: "2026-12-27T12:00:00Z" },
+          ],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${target}`);
+    });
+
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /Check my readiness/i }));
+    fireEvent.change(screen.getByLabelText(/Business description/i), { target: { value: "Snacks 6 crore" } });
+    fireEvent.click(screen.getByRole("button", { name: /Extract & review facts/i }));
+    await waitFor(() => expect(screen.getByLabelText(/I confirm these facts are accurate/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText(/I confirm these facts are accurate/i));
+    fireEvent.click(screen.getByRole("button", { name: /Confirm facts & evaluate/i }));
+
+    await waitFor(() => expect(screen.getByText(/Prioritized action plan/i)).toBeInTheDocument());
+    expect(screen.getByText(/P4 · Prepare: Water analysis report/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /View requirements checklist/i }));
+    const checkbox = screen.getByLabelText(/Mark FORM-B-08 complete/i);
+    fireEvent.click(checkbox);
+    await waitFor(() => expect(screen.getByText(/1 of 1 preparation tasks marked complete/i)).toBeInTheDocument());
+    fireEvent.click(checkbox);
+    await waitFor(() => expect(screen.getByText(/0 of 1 preparation tasks marked complete/i)).toBeInTheDocument());
+    expect(screen.getByText(/Session history \(read-only\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/evaluation_recorded/i)).toBeInTheDocument();
+  });
 });

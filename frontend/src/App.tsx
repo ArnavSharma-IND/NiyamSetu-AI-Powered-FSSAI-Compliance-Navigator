@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
+  ActionPlanItem,
   ApiError,
+  AuditEvent,
   createSession,
   deleteDocument,
   deleteSession,
@@ -9,7 +11,10 @@ import {
   ExtractedCandidateFact,
   FactRecord,
   FactUpdateItem,
+  fetchActionPlan,
+  fetchChecklist,
   fetchHealth,
+  fetchSessionHistory,
   listExtractions,
   listFacts,
   patchFacts,
@@ -17,6 +22,7 @@ import {
   reviewExtraction,
   submitText,
   SupportedLanguage,
+  updateChecklistTask,
   uploadDocument,
   UploadedDocumentResponse,
 } from "./api/client";
@@ -76,6 +82,9 @@ export default function App() {
   const [facts, setFacts] = useState<FactRecord[]>([]);
   const [documents, setDocuments] = useState<UploadedDocumentResponse[]>([]);
   const [extractedFacts, setExtractedFacts] = useState<ExtractedCandidateFact[]>([]);
+  const [actionPlan, setActionPlan] = useState<ActionPlanItem[]>([]);
+  const [completedChecklistIds, setCompletedChecklistIds] = useState<string[]>([]);
+  const [history, setHistory] = useState<AuditEvent[]>([]);
   const [result, setResult] = useState<EvaluationResult | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -238,6 +247,18 @@ export default function App() {
       const evalRes = await evaluateSession(sid);
       setApiHealthy(true);
       setResult(evalRes);
+      try {
+        const [plan, cl, hist] = await Promise.all([
+          fetchActionPlan(sid),
+          fetchChecklist(sid),
+          fetchSessionHistory(sid),
+        ]);
+        setActionPlan(plan);
+        setCompletedChecklistIds(cl.items.filter((i) => i.completed).map((i) => i.requirement_id));
+        setHistory(hist.events);
+      } catch {
+        // Optional enrichment endpoints; evaluation result remains usable.
+      }
       setView("result");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Evaluation failed. Please try again.");
@@ -246,6 +267,23 @@ export default function App() {
       }
     } finally {
       setIsBusy(false);
+    }
+  }
+
+  async function handleToggleChecklistTask(requirementId: string, completed: boolean) {
+    if (!sessionId) return;
+    setError(null);
+    try {
+      const cl = await updateChecklistTask(sessionId, requirementId, completed);
+      setCompletedChecklistIds(cl.items.filter((i) => i.completed).map((i) => i.requirement_id));
+      const [plan, hist] = await Promise.all([
+        fetchActionPlan(sessionId),
+        fetchSessionHistory(sessionId),
+      ]);
+      setActionPlan(plan);
+      setHistory(hist.events);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update checklist task.");
     }
   }
 
@@ -261,6 +299,9 @@ export default function App() {
       setFacts([]);
       setDocuments([]);
       setExtractedFacts([]);
+      setActionPlan([]);
+      setCompletedChecklistIds([]);
+      setHistory([]);
       setResult(null);
       setInitialIntakeText("");
       setShowDeleteModal(false);
@@ -399,6 +440,7 @@ export default function App() {
         {view === "result" && result && (
           <Result
             result={result}
+            actionPlan={actionPlan}
             onEditFacts={() => {
               setError(null);
               setView("confirm");
@@ -410,6 +452,10 @@ export default function App() {
         {view === "checklist" && result && (
           <Checklist
             requirements={result.requirements}
+            completedIds={completedChecklistIds}
+            onToggleTask={(reqId, done) => void handleToggleChecklistTask(reqId, done)}
+            documents={documents}
+            history={history}
             onBackToResult={() => setView("result")}
             onEditFacts={() => setView("confirm")}
             onDeleteRequest={() => setShowDeleteModal(true)}
