@@ -100,6 +100,17 @@ export default function App() {
     return () => controller.abort();
   }, []);
 
+  useEffect(() => {
+    if (!showDeleteModal) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !isBusy) {
+        setShowDeleteModal(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showDeleteModal, isBusy]);
+
   async function ensureSession(selectedLang: SupportedLanguage): Promise<string> {
     if (sessionId) return sessionId;
     const created = await createSession(selectedLang);

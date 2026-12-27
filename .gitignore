@@ -15,12 +15,14 @@ node_modules/
 frontend/dist/
 frontend/coverage/
 
-# Local databases & temp files
+# Local databases, uploads & temp files
 *.db
 *.sqlite
 *.sqlite3
 *.log
 tmp/
+backend/uploads/
+uploads/
 
 # OS / Editor
 .DS_Store
