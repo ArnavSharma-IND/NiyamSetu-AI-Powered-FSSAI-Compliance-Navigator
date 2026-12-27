@@ -1,19 +1,24 @@
-"""FastAPI routes for Phase 2 session, fact confirmation, evaluation, and deletion."""
+"""FastAPI routes for Phase 2–4 session, extraction, upload, confirmation, and evaluation."""
 
 from __future__ import annotations
 
+import hashlib
 import logging
-import re
 import sqlite3
 import uuid
+from pathlib import Path
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 
 from app import db
 from app.engine import evaluate_facts, load_ruleset
+from app.extract import CandidateFact, extract_candidate_facts
 from app.models import (
+    DocumentProcessResponse,
     EvaluationDiff,
     EvaluationResult,
+    ExtractedCandidateFact,
     FactOrigin,
     FactPatchRequest,
     FactRecord,
@@ -24,6 +29,16 @@ from app.models import (
     SessionState,
     TextInputRequest,
     TextInputResponse,
+    UploadedDocumentResponse,
+)
+from app.ocr import (
+    ALLOWED_CONTENT_TYPES,
+    DEFAULT_PREVIEW_CHARS,
+    detect_file_kind,
+    extract_text_from_file,
+    get_max_upload_bytes,
+    get_upload_dir,
+    sanitize_filename,
 )
 from app.retrieval import resolve_source_references
 
@@ -39,105 +54,99 @@ def get_conn() -> sqlite3.Connection:
         conn.close()
 
 
-def _extract_proposed_facts_basic(text: str) -> list[FactRecord]:
-    """Minimal deterministic Phase 2 text extractor (expanded in Phase 4).
+def _to_doc_response(row: dict[str, Any]) -> UploadedDocumentResponse:
+    return UploadedDocumentResponse(
+        id=row["id"],
+        session_id=row["session_id"],
+        filename=row["filename"],
+        content_type=row["content_type"],
+        size_bytes=row["size_bytes"],
+        status=row["status"],
+        text_preview=row.get("text_preview"),
+        error_message=row.get("error_message"),
+        created_at=row["created_at"],
+    )
 
-    All extracted facts are strictly status='proposed' and never reach the rule
-    engine until explicitly confirmed via PATCH /sessions/{id}/facts.
+
+def _to_extracted_model(c: CandidateFact, effective_status: FactStatus) -> ExtractedCandidateFact:
+    return ExtractedCandidateFact(
+        key=c.key,
+        value=c.value,
+        origin=c.origin,
+        status=effective_status,
+        evidence=c.evidence,
+        confidence=c.confidence,  # type: ignore[arg-type]
+        ambiguity_note=c.ambiguity_note,
+        document_id=c.document_id,
+        document_name=c.document_name,
+    )
+
+
+def _persist_candidates_safely(
+    conn: sqlite3.Connection,
+    session_id: str,
+    candidates: list[CandidateFact],
+) -> tuple[list[FactRecord], list[ExtractedCandidateFact]]:
+    """Persist proposed facts without ever silently overwriting a confirmed fact.
+
+    - If an existing fact is 'confirmed' and differs from the newly extracted value,
+      flag it 'conflicting' so the user must explicitly resolve it.
+    - If two documents disagree on the same key, flag it 'conflicting'.
     """
-    proposed: list[FactRecord] = []
-    lowered = text.lower().replace(",", "")
+    existing_map = {row["key"]: row for row in db.list_facts(conn, session_id)}
+    proposed_records: list[FactRecord] = []
+    extracted_models: list[ExtractedCandidateFact] = []
 
-    cr_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:crore|crores|cr)\b", lowered)
-    lakh_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:lakh|lakhs|lac|lacs)\b", lowered)
-    if cr_match:
-        inr = float(cr_match.group(1)) * 10_000_000
-        proposed.append(
-            FactRecord(
-                key="annual_turnover_inr",
-                value=inr,
-                origin=FactOrigin.TYPED,
-                status=FactStatus.PROPOSED,
-            )
-        )
-    elif lakh_match:
-        inr = float(lakh_match.group(1)) * 100_000
-        proposed.append(
-            FactRecord(
-                key="annual_turnover_inr",
-                value=inr,
-                origin=FactOrigin.TYPED,
-                status=FactStatus.PROPOSED,
-            )
-        )
+    for c in candidates:
+        existing = existing_map.get(c.key)
+        effective_status = FactStatus.PROPOSED
 
-    mt_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:mt|metric\s*ton(?:ne)?s?)\s*(?:/|per\s*)day\b", lowered)
-    if mt_match:
-        proposed.append(
-            FactRecord(
-                key="daily_capacity_mt",
-                value=float(mt_match.group(1)),
-                origin=FactOrigin.TYPED,
-                status=FactStatus.PROPOSED,
-            )
-        )
+        if existing is not None and c.value is not None:
+            same_val = existing["value"] == c.value
+            if existing["status"] == FactStatus.CONFIRMED.value and not same_val:
+                effective_status = FactStatus.CONFLICTING
+            elif existing["status"] == FactStatus.PROPOSED.value and not same_val and c.document_id is not None:
+                effective_status = FactStatus.CONFLICTING
+            elif existing["status"] == FactStatus.CONFIRMED.value and same_val:
+                # Preserve confirmed status if unchanged.
+                effective_status = FactStatus.CONFIRMED
 
-    if any(kw in lowered for kw in ["dairy", "milk"]):
-        proposed.append(
-            FactRecord(
-                key="business_activity",
-                value="dairy",
-                origin=FactOrigin.TYPED,
-                status=FactStatus.PROPOSED,
+        if effective_status != FactStatus.CONFIRMED:
+            db.upsert_fact(
+                conn,
+                session_id=session_id,
+                key=c.key,
+                value=c.value,
+                origin=c.origin.value,
+                status=effective_status.value,
             )
-        )
-    elif any(kw in lowered for kw in ["meat", "slaughter"]):
-        proposed.append(
-            FactRecord(
-                key="business_activity",
-                value="meat_processing",
-                origin=FactOrigin.TYPED,
-                status=FactStatus.PROPOSED,
-            )
-        )
-    elif any(kw in lowered for kw in ["flour mill", "grain mill", "pulse mill", "dal mill", "cereal mill"]):
-        proposed.append(
-            FactRecord(
-                key="business_activity",
-                value="grain_cereal_pulse_milling",
-                origin=FactOrigin.TYPED,
-                status=FactStatus.PROPOSED,
-            )
-        )
-    elif any(kw in lowered for kw in ["street vendor", "chaat cart", "hawker"]):
-        proposed.append(
-            FactRecord(
-                key="business_activity",
-                value="street_vendor",
-                origin=FactOrigin.TYPED,
-                status=FactStatus.PROPOSED,
-            )
-        )
-    elif any(kw in lowered for kw in ["edible oil", "cooking oil"]):
-        proposed.append(
-            FactRecord(
-                key="business_activity",
-                value="edible_oil",
-                origin=FactOrigin.TYPED,
-                status=FactStatus.PROPOSED,
-            )
-        )
-    elif any(kw in lowered for kw in ["manufactur", "snack", "spice", "pickle", "bakery", "cookie", "jam", "juice"]):
-        proposed.append(
-            FactRecord(
-                key="business_activity",
-                value="general_manufacturing",
-                origin=FactOrigin.TYPED,
-                status=FactStatus.PROPOSED,
-            )
+
+        db.record_extraction(
+            conn,
+            session_id=session_id,
+            document_id=c.document_id,
+            fact_key=c.key,
+            value=c.value,
+            origin=c.origin.value,
+            status=effective_status.value,
+            evidence=c.evidence,
+            confidence=c.confidence,
+            ambiguity_note=c.ambiguity_note,
         )
 
-    return proposed
+        proposed_records.append(
+            FactRecord(key=c.key, value=c.value, origin=c.origin, status=effective_status)
+        )
+        extracted_models.append(_to_extracted_model(c, effective_status))
+
+    return proposed_records, extracted_models
+
+
+def _remove_stored_file(storage_key: str) -> None:
+    upload_dir = get_upload_dir().resolve()
+    target = (upload_dir / Path(storage_key).name).resolve()
+    if target.parent == upload_dir and target.is_file():
+        target.unlink(missing_ok=True)
 
 
 @router.post("/sessions", response_model=SessionResponse, status_code=status.HTTP_201_CREATED)
@@ -168,16 +177,9 @@ def submit_text(
     if db.get_session(conn, session_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
 
-    proposed = _extract_proposed_facts_basic(payload.text)
-    for fact in proposed:
-        db.upsert_fact(
-            conn,
-            session_id=session_id,
-            key=fact.key,
-            value=fact.value,
-            origin=fact.origin.value,
-            status=fact.status.value,
-        )
+    origin = FactOrigin.SPEECH if payload.origin == "speech" else FactOrigin.TYPED
+    candidates = extract_candidate_facts(payload.text, origin=origin)
+    proposed, extracted_models = _persist_candidates_safely(conn, session_id, candidates)
 
     new_state = SessionState.CONFIRM if proposed else SessionState.COLLECT
     db.update_session_state(conn, session_id, new_state.value)
@@ -185,6 +187,7 @@ def submit_text(
         session_id=session_id,
         transcript=payload.text,
         proposed_facts=proposed,
+        extracted_facts=extracted_models,
         state=new_state,
         message=(
             "Review and confirm proposed facts before evaluation."
@@ -192,6 +195,188 @@ def submit_text(
             else "No structured facts detected yet; please provide turnover and food business activity."
         ),
     )
+
+
+@router.post(
+    "/sessions/{session_id}/documents",
+    response_model=UploadedDocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_document(
+    session_id: str,
+    file: UploadFile = File(...),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> UploadedDocumentResponse:
+    if db.get_session(conn, session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Unsupported file type. Only PDF, PNG, and JPEG files are allowed.",
+        )
+
+    max_bytes = get_max_upload_bytes()
+    data = await file.read(max_bytes + 1)
+    if len(data) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file is empty.",
+        )
+    if len(data) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds maximum allowed size ({max_bytes // (1024 * 1024)} MB).",
+        )
+
+    kind = detect_file_kind(data)
+    if kind is None:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="File content does not match a valid PDF, PNG, or JPEG signature.",
+        )
+
+    sha256 = hashlib.sha256(data).hexdigest()
+    existing = db.get_uploaded_document_by_sha(conn, session_id, sha256)
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This exact document has already been uploaded in the current session.",
+        )
+
+    doc_id = str(uuid.uuid4())
+    ext = {"pdf": ".pdf", "png": ".png", "jpeg": ".jpg"}[kind]
+    storage_key = f"{doc_id}{ext}"
+    upload_dir = get_upload_dir().resolve()
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    target = (upload_dir / storage_key).resolve()
+    target.write_bytes(data)
+
+    safe_name = sanitize_filename(file.filename)
+    row = db.create_uploaded_document(
+        conn,
+        doc_id=doc_id,
+        session_id=session_id,
+        filename=safe_name,
+        content_type=content_type,
+        size_bytes=len(data),
+        sha256=sha256,
+        storage_key=storage_key,
+    )
+    logger.info("Uploaded document %s for session %s (%d bytes)", doc_id, session_id, len(data))
+    return _to_doc_response(row)
+
+
+@router.get("/sessions/{session_id}/documents", response_model=list[UploadedDocumentResponse])
+def list_documents(
+    session_id: str,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> list[UploadedDocumentResponse]:
+    if db.get_session(conn, session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    return [_to_doc_response(r) for r in db.list_uploaded_documents(conn, session_id)]
+
+
+@router.post(
+    "/sessions/{session_id}/documents/{document_id}/process",
+    response_model=DocumentProcessResponse,
+)
+def process_document(
+    session_id: str,
+    document_id: str,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> DocumentProcessResponse:
+    if db.get_session(conn, session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+
+    doc = db.get_uploaded_document(conn, session_id, document_id)
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    upload_dir = get_upload_dir().resolve()
+    target = (upload_dir / Path(doc["storage_key"]).name).resolve()
+    if not target.is_file() or target.parent != upload_dir:
+        updated = db.update_uploaded_document(
+            conn, session_id, document_id, "failed", None, "Stored document file is unavailable."
+        )
+        assert updated is not None
+        return DocumentProcessResponse(
+            document=_to_doc_response(updated),
+            extracted_facts=[],
+            message="Stored document file could not be located.",
+        )
+
+    data = target.read_bytes()
+    kind = detect_file_kind(data)
+    if kind is None:
+        updated = db.update_uploaded_document(
+            conn, session_id, document_id, "failed", None, "Invalid file signature."
+        )
+        assert updated is not None
+        return DocumentProcessResponse(
+            document=_to_doc_response(updated),
+            extracted_facts=[],
+            message="File signature validation failed.",
+        )
+
+    extraction = extract_text_from_file(target, kind)
+    preview = extraction.text[:DEFAULT_PREVIEW_CHARS] if extraction.text else None
+    updated = db.update_uploaded_document(
+        conn, session_id, document_id, extraction.status, preview, extraction.error_message
+    )
+    assert updated is not None
+
+    extracted_models: list[ExtractedCandidateFact] = []
+    if extraction.status == "processed" and extraction.text:
+        candidates = extract_candidate_facts(
+            extraction.text,
+            origin=FactOrigin.OCR,
+            document_id=document_id,
+            document_name=doc["filename"],
+        )
+        _, extracted_models = _persist_candidates_safely(conn, session_id, candidates)
+        if extracted_models:
+            db.update_session_state(conn, session_id, SessionState.CONFIRM.value)
+
+    message = (
+        f"Extracted {len(extracted_models)} candidate fact(s). Please review and confirm before evaluation."
+        if extracted_models
+        else (extraction.error_message or "No structured facts detected in the document.")
+    )
+    return DocumentProcessResponse(
+        document=_to_doc_response(updated),
+        extracted_facts=extracted_models,
+        message=message,
+    )
+
+
+@router.get("/sessions/{session_id}/extractions", response_model=list[ExtractedCandidateFact])
+def get_extractions(
+    session_id: str,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> list[ExtractedCandidateFact]:
+    if db.get_session(conn, session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    return [ExtractedCandidateFact(**row) for row in db.list_extractions(conn, session_id)]
+
+
+@router.delete(
+    "/sessions/{session_id}/documents/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_document(
+    session_id: str,
+    document_id: str,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> Response:
+    if db.get_session(conn, session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    storage_key = db.delete_uploaded_document(conn, session_id, document_id)
+    if storage_key is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    _remove_stored_file(storage_key)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.patch("/sessions/{session_id}/facts", response_model=list[FactRecord])
@@ -213,7 +398,6 @@ def patch_facts(
             status=item.status.value,
         )
 
-    # Editing or confirming any fact returns the session to EVALUATE.
     db.update_session_state(conn, session_id, SessionState.EVALUATE.value)
     stored = db.list_facts(conn, session_id)
     return [
@@ -288,8 +472,11 @@ def delete_session(
     session_id: str,
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> Response:
+    docs = db.list_uploaded_documents(conn, session_id) if db.get_session(conn, session_id) else []
     deleted = db.delete_session(conn, session_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    for doc in docs:
+        _remove_stored_file(doc["storage_key"])
     logger.info("Deleted session %s", session_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

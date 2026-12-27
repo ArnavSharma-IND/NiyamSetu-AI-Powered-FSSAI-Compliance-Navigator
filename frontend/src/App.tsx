@@ -2,15 +2,20 @@ import { useEffect, useState } from "react";
 import {
   ApiError,
   createSession,
+  deleteDocument,
   deleteSession,
   evaluateSession,
   EvaluationResult,
+  ExtractedCandidateFact,
   FactRecord,
   FactUpdateItem,
   fetchHealth,
   patchFacts,
+  processDocument,
   submitText,
   SupportedLanguage,
+  uploadDocument,
+  UploadedDocumentResponse,
 } from "./api/client";
 import { BridgeMark } from "./components/BridgeMark";
 import { AppStep, ProgressBar } from "./components/ProgressBar";
@@ -66,6 +71,8 @@ export default function App() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [initialIntakeText, setInitialIntakeText] = useState<string>("");
   const [facts, setFacts] = useState<FactRecord[]>([]);
+  const [documents, setDocuments] = useState<UploadedDocumentResponse[]>([]);
+  const [extractedFacts, setExtractedFacts] = useState<ExtractedCandidateFact[]>([]);
   const [result, setResult] = useState<EvaluationResult | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,14 +103,17 @@ export default function App() {
     setView("intake");
   }
 
-  async function handleIntakeSubmit(text: string) {
+  async function handleIntakeSubmit(text: string, origin: "typed" | "speech" = "typed") {
     setIsBusy(true);
     setError(null);
     try {
       const sid = await ensureSession(language);
-      const res = await submitText(sid, text);
+      const res = await submitText(sid, text, origin);
       setApiHealthy(true);
       setFacts((prev) => reconcileProposedFacts(prev, res.proposed_facts));
+      if (res.extracted_facts && res.extracted_facts.length > 0) {
+        setExtractedFacts(res.extracted_facts);
+      }
       setView("confirm");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to reach the NiyamSetu API.");
@@ -113,6 +123,68 @@ export default function App() {
       } else {
         setApiHealthy(false);
       }
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleUploadDocument(file: File) {
+    setIsBusy(true);
+    setError(null);
+    try {
+      const sid = await ensureSession(language);
+      const doc = await uploadDocument(sid, file);
+      setApiHealthy(true);
+      setDocuments((prev) => [...prev, doc]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed.");
+      if (!(err instanceof ApiError)) {
+        setApiHealthy(false);
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleProcessDocument(documentId: string) {
+    setIsBusy(true);
+    setError(null);
+    try {
+      const sid = await ensureSession(language);
+      const res = await processDocument(sid, documentId);
+      setApiHealthy(true);
+      setDocuments((prev) => prev.map((d) => (d.id === documentId ? res.document : d)));
+      if (res.extracted_facts.length > 0) {
+        setExtractedFacts((prev) => [...prev, ...res.extracted_facts]);
+        const asProposed: FactRecord[] = res.extracted_facts.map((ef) => ({
+          key: ef.key,
+          value: ef.value,
+          origin: ef.origin,
+          status: ef.status,
+        }));
+        setFacts((prev) => reconcileProposedFacts(prev, asProposed));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Document processing failed.");
+      if (!(err instanceof ApiError)) {
+        setApiHealthy(false);
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleDeleteDocument(documentId: string) {
+    setIsBusy(true);
+    setError(null);
+    try {
+      if (sessionId) {
+        await deleteDocument(sessionId, documentId);
+      }
+      setDocuments((prev) => prev.filter((d) => d.id !== documentId));
+      setExtractedFacts((prev) => prev.filter((ef) => ef.document_id !== documentId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to remove document.");
     } finally {
       setIsBusy(false);
     }
@@ -149,6 +221,8 @@ export default function App() {
       setApiHealthy(true);
       setSessionId(null);
       setFacts([]);
+      setDocuments([]);
+      setExtractedFacts([]);
       setResult(null);
       setInitialIntakeText("");
       setShowDeleteModal(false);
@@ -259,6 +333,12 @@ export default function App() {
             language={language}
             onLanguageChange={setLanguage}
             onSubmitDescription={handleIntakeSubmit}
+            documents={documents}
+            extractedFacts={extractedFacts}
+            onUploadDocument={handleUploadDocument}
+            onProcessDocument={handleProcessDocument}
+            onDeleteDocument={handleDeleteDocument}
+            onContinueToConfirm={() => setView("confirm")}
             isBusy={isBusy}
             error={error}
           />

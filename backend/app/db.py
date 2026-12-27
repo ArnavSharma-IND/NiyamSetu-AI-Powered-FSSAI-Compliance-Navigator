@@ -103,6 +103,40 @@ def init_db(conn: sqlite3.Connection) -> None:
             FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_audit_session_id ON audit(session_id);
+
+        CREATE TABLE IF NOT EXISTS uploaded_documents (
+            id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            content_type TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            storage_key TEXT NOT NULL,
+            status TEXT NOT NULL,
+            text_preview TEXT,
+            error_message TEXT,
+            created_at TEXT NOT NULL,
+            UNIQUE(session_id, sha256),
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_uploaded_documents_session_id ON uploaded_documents(session_id);
+
+        CREATE TABLE IF NOT EXISTS extractions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            document_id TEXT,
+            fact_key TEXT NOT NULL,
+            value_json TEXT NOT NULL,
+            origin TEXT NOT NULL,
+            status TEXT NOT NULL,
+            evidence TEXT NOT NULL,
+            confidence TEXT NOT NULL,
+            ambiguity_note TEXT,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (document_id) REFERENCES uploaded_documents(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_extractions_session_id ON extractions(session_id);
         """
     )
     conn.commit()
@@ -291,3 +325,175 @@ def delete_session(conn: sqlite3.Connection, session_id: str) -> bool:
     cursor = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
     conn.commit()
     return cursor.rowcount > 0
+
+
+def create_uploaded_document(
+    conn: sqlite3.Connection,
+    doc_id: str,
+    session_id: str,
+    filename: str,
+    content_type: str,
+    size_bytes: int,
+    sha256: str,
+    storage_key: str,
+) -> dict[str, Any]:
+    now = utc_now_iso()
+    conn.execute(
+        """
+        INSERT INTO uploaded_documents
+            (id, session_id, filename, content_type, size_bytes, sha256, storage_key, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'uploaded', ?)
+        """,
+        (doc_id, session_id, filename, content_type, size_bytes, sha256, storage_key, now),
+    )
+    record_audit(
+        conn,
+        session_id,
+        "document_uploaded",
+        {"document_id": doc_id, "filename": filename, "size_bytes": size_bytes, "content_type": content_type},
+    )
+    conn.commit()
+    return {
+        "id": doc_id,
+        "session_id": session_id,
+        "filename": filename,
+        "content_type": content_type,
+        "size_bytes": size_bytes,
+        "sha256": sha256,
+        "storage_key": storage_key,
+        "status": "uploaded",
+        "text_preview": None,
+        "error_message": None,
+        "created_at": now,
+    }
+
+
+def get_uploaded_document_by_sha(
+    conn: sqlite3.Connection,
+    session_id: str,
+    sha256: str,
+) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM uploaded_documents WHERE session_id = ? AND sha256 = ?",
+        (session_id, sha256),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def get_uploaded_document(
+    conn: sqlite3.Connection,
+    session_id: str,
+    doc_id: str,
+) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM uploaded_documents WHERE session_id = ? AND id = ?",
+        (session_id, doc_id),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def list_uploaded_documents(conn: sqlite3.Connection, session_id: str) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM uploaded_documents WHERE session_id = ? ORDER BY created_at ASC",
+        (session_id,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def update_uploaded_document(
+    conn: sqlite3.Connection,
+    session_id: str,
+    doc_id: str,
+    status: str,
+    text_preview: str | None,
+    error_message: str | None,
+) -> dict[str, Any] | None:
+    conn.execute(
+        """
+        UPDATE uploaded_documents
+        SET status = ?, text_preview = ?, error_message = ?
+        WHERE session_id = ? AND id = ?
+        """,
+        (status, text_preview, error_message, session_id, doc_id),
+    )
+    record_audit(
+        conn,
+        session_id,
+        "document_processed",
+        {"document_id": doc_id, "status": status},
+    )
+    conn.commit()
+    return get_uploaded_document(conn, session_id, doc_id)
+
+
+def delete_uploaded_document(conn: sqlite3.Connection, session_id: str, doc_id: str) -> str | None:
+    row = get_uploaded_document(conn, session_id, doc_id)
+    if not row:
+        return None
+    storage_key = str(row["storage_key"])
+    conn.execute("DELETE FROM uploaded_documents WHERE session_id = ? AND id = ?", (session_id, doc_id))
+    record_audit(conn, session_id, "document_deleted", {"document_id": doc_id})
+    conn.commit()
+    return storage_key
+
+
+def record_extraction(
+    conn: sqlite3.Connection,
+    session_id: str,
+    document_id: str | None,
+    fact_key: str,
+    value: Any,
+    origin: str,
+    status: str,
+    evidence: str,
+    confidence: str,
+    ambiguity_note: str | None,
+) -> None:
+    now = utc_now_iso()
+    conn.execute(
+        """
+        INSERT INTO extractions
+            (session_id, document_id, fact_key, value_json, origin, status, evidence, confidence, ambiguity_note, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            session_id,
+            document_id,
+            fact_key,
+            json.dumps(value),
+            origin,
+            status,
+            evidence,
+            confidence,
+            ambiguity_note,
+            now,
+        ),
+    )
+    conn.commit()
+
+
+def list_extractions(conn: sqlite3.Connection, session_id: str) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT e.*, d.filename AS document_name
+        FROM extractions e
+        LEFT JOIN uploaded_documents d ON d.id = e.document_id
+        WHERE e.session_id = ?
+        ORDER BY e.id ASC
+        """,
+        (session_id,),
+    ).fetchall()
+    return [
+        {
+            "key": row["fact_key"],
+            "value": json.loads(row["value_json"]),
+            "origin": row["origin"],
+            "status": row["status"],
+            "evidence": row["evidence"],
+            "confidence": row["confidence"],
+            "ambiguity_note": row["ambiguity_note"],
+            "document_id": row["document_id"],
+            "document_name": row["document_name"],
+        }
+        for row in rows
+    ]

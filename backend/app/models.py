@@ -144,6 +144,43 @@ class TextInputRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str = Field(..., min_length=1, max_length=4000)
+    origin: Literal["typed", "speech"] = "typed"
+
+
+class ExtractedCandidateFact(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    value: Any
+    origin: FactOrigin
+    status: FactStatus
+    evidence: str
+    confidence: Literal["high", "medium", "low"] = "medium"
+    ambiguity_note: str | None = None
+    document_id: str | None = None
+    document_name: str | None = None
+
+
+class UploadedDocumentResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    session_id: str
+    filename: str
+    content_type: str
+    size_bytes: int
+    status: Literal["uploaded", "processed", "empty", "ocr_unavailable", "failed"]
+    text_preview: str | None = None
+    error_message: str | None = None
+    created_at: str
+
+
+class DocumentProcessResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document: UploadedDocumentResponse
+    extracted_facts: list[ExtractedCandidateFact]
+    message: str
 
 
 class TextInputResponse(BaseModel):
@@ -152,6 +189,7 @@ class TextInputResponse(BaseModel):
     session_id: str
     transcript: str
     proposed_facts: list[FactRecord]
+    extracted_facts: list[ExtractedCandidateFact] = Field(default_factory=list)
     state: SessionState
     message: str
 

@@ -68,10 +68,41 @@ export interface FactUpdateItem {
   status?: FactStatus;
 }
 
+export interface ExtractedCandidateFact {
+  key: string;
+  value: unknown;
+  origin: FactOrigin;
+  status: FactStatus;
+  evidence: string;
+  confidence: "high" | "medium" | "low";
+  ambiguity_note: string | null;
+  document_id: string | null;
+  document_name: string | null;
+}
+
+export interface UploadedDocumentResponse {
+  id: string;
+  session_id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  status: "uploaded" | "processed" | "empty" | "ocr_unavailable" | "failed";
+  text_preview: string | null;
+  error_message: string | null;
+  created_at: string;
+}
+
+export interface DocumentProcessResponse {
+  document: UploadedDocumentResponse;
+  extracted_facts: ExtractedCandidateFact[];
+  message: string;
+}
+
 export interface TextInputResponse {
   session_id: string;
   transcript: string;
   proposed_facts: FactRecord[];
+  extracted_facts?: ExtractedCandidateFact[];
   state: SessionState;
   message: string;
 }
@@ -173,11 +204,62 @@ export function createSession(language: SupportedLanguage = "en"): Promise<Sessi
   });
 }
 
-export function submitText(sessionId: string, text: string): Promise<TextInputResponse> {
+export function submitText(
+  sessionId: string,
+  text: string,
+  origin: "typed" | "speech" = "typed",
+): Promise<TextInputResponse> {
   return requestJson<TextInputResponse>(`/sessions/${encodeURIComponent(sessionId)}/text`, {
     method: "POST",
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, origin }),
   });
+}
+
+export async function uploadDocument(
+  sessionId: string,
+  file: File,
+): Promise<UploadedDocumentResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`${getApiBaseUrl()}/sessions/${encodeURIComponent(sessionId)}/documents`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    let detail = `Upload failed (HTTP ${res.status})`;
+    try {
+      const body = (await res.json()) as { detail?: string };
+      if (body.detail) detail = body.detail;
+    } catch {
+      // keep default
+    }
+    throw new ApiError(res.status, detail);
+  }
+  return (await res.json()) as UploadedDocumentResponse;
+}
+
+export function listDocuments(sessionId: string): Promise<UploadedDocumentResponse[]> {
+  return requestJson<UploadedDocumentResponse[]>(`/sessions/${encodeURIComponent(sessionId)}/documents`);
+}
+
+export function processDocument(
+  sessionId: string,
+  documentId: string,
+): Promise<DocumentProcessResponse> {
+  return requestJson<DocumentProcessResponse>(
+    `/sessions/${encodeURIComponent(sessionId)}/documents/${encodeURIComponent(documentId)}/process`,
+    { method: "POST" },
+  );
+}
+
+export async function deleteDocument(sessionId: string, documentId: string): Promise<void> {
+  const res = await fetch(
+    `${getApiBaseUrl()}/sessions/${encodeURIComponent(sessionId)}/documents/${encodeURIComponent(documentId)}`,
+    { method: "DELETE" },
+  );
+  if (!res.ok) {
+    throw new ApiError(res.status, `Failed to delete document (HTTP ${res.status})`);
+  }
 }
 
 export function patchFacts(sessionId: string, facts: FactUpdateItem[]): Promise<FactRecord[]> {

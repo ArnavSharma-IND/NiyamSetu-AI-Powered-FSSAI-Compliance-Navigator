@@ -354,4 +354,13 @@ describe("NiyamSetu Frontend Journey", () => {
       expect(screen.getByText(/Failed to delete session \(HTTP 500\)/i)).toBeInTheDocument(),
     );
   });
+
+  it("shows voice unsupported fallback message cleanly when Web Speech API is absent", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      mockJsonResponse({ status: "ok", service: "niyamsetu-api", version: "0.2.0" }),
+    );
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /Check my readiness/i }));
+    expect(screen.getByText(/Voice recognition is unavailable in this browser/i)).toBeInTheDocument();
+  });
 });
