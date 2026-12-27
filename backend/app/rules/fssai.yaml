@@ -1,0 +1,132 @@
+version: "2026.04.01-v1"
+description: >
+  Executable FSSAI readiness rules converted strictly from the 7 VERIFIED rows
+  of data/rules_sheet.csv (Phase 0.2 / Phase 0 Final Review).
+  UNRESOLVED rules (RULE-005..RULE-009, RULE-011, RULE-013) are intentionally
+  excluded from executable verdicts and handled via safe escalation/clarification
+  guards in engine.py.
+
+sources:
+  SRC-001:
+    title: "Food Safety and Standards (Licensing and Registration of Food Businesses) Regulations, 2011 — Compendium (v2, 09.11.2017)"
+    official_url: "https://www.fssai.gov.in/upload/uploadfiles/files/Compendium_Licensing_Regulations_04_08_2021.pdf"
+    effective_date: "2011-08-05"
+  SRC-002:
+    title: "Food Safety and Standards (Licensing and Registration of Food Businesses) Amendment Regulations, 2026 (Gazette No. 172, CG-DL-E-12032026-270872)"
+    official_url: "https://fssai.gov.in/docs/food-law/regulations/amendments/licensing-registration/1_Notification%20dt%2010_03_2026.pdf"
+    effective_date: "2026-03-11"
+  SRC-003:
+    title: "FSSAI Order: Implementation of revised turnover threshold for food businesses (13 March 2026, RCD-01002/1/2021-Regulatory-FSSAI-Part(1))"
+    official_url: "https://www.fssai.gov.in/upload/advisories/2026/03/69b4054bb6cd6Order%20dated%2013thMarch2026_Revised%20Turnover%20threshold.pdf"
+    effective_date: "2026-04-01"
+  SRC-004:
+    title: "FSSAI FAQs on Licensing and Registration Amendment Regulations, 2026 (27 March 2026)"
+    official_url: "https://fssai.gov.in/upload/advisories/2026/03/69c6a23234827order_27032026.pdf"
+    effective_date: "2026-03-27"
+
+rules:
+  - rule_id: RULE-001
+    source_id: SRC-003
+    clause_reference: "Para 3 (table) & Para 5; corroborated by SRC-004 Annexure-1 Q2"
+    effective_from: "2026-04-01"
+    applicable_business_activity: "General food business (manufacturer)"
+    rule_type: "pathway"
+    condition:
+      field: "annual_turnover_inr"
+      op: "lte"
+      value: 15000000
+    outcome: "REGISTRATION"
+    explanation: "Annual turnover up to Rs. 1.5 crore (inclusive) qualifies for FSSAI Registration under the 13 March 2026 Order (effective 01.04.2026), provided no unresolved Schedule 1 / KoB override applies."
+
+  - rule_id: RULE-002
+    source_id: SRC-003
+    clause_reference: "Para 3 (table) & Para 5; corroborated by SRC-004 Annexure-1 Q2"
+    effective_from: "2026-04-01"
+    applicable_business_activity: "General food business (manufacturer)"
+    rule_type: "pathway"
+    condition:
+      field: "annual_turnover_inr"
+      op: "gt_and_lte"
+      min_exclusive: 15000000
+      max_inclusive: 500000000
+    outcome: "STATE"
+    explanation: "Annual turnover above Rs. 1.5 crore and up to Rs. 50 crore (inclusive) qualifies for an FSSAI State License under the 13 March 2026 Order (effective 01.04.2026), provided no unresolved Schedule 1 / KoB override applies."
+
+  - rule_id: RULE-003
+    source_id: SRC-003
+    clause_reference: "Para 3 (table) & Para 5; corroborated by SRC-004 Annexure-1 Q2"
+    effective_from: "2026-04-01"
+    applicable_business_activity: "General food business (manufacturer)"
+    rule_type: "pathway"
+    condition:
+      field: "annual_turnover_inr"
+      op: "gt"
+      value: 500000000
+    outcome: "CENTRAL"
+    explanation: "Annual turnover above Rs. 50 crore qualifies for an FSSAI Central License under the 13 March 2026 Order (effective 01.04.2026)."
+
+  - rule_id: RULE-004
+    source_id: SRC-002
+    clause_reference: "Reg 3(c) substituting Reg 2.1.7; corroborated by SRC-004 Annexure-1 Q4-Q5, Q12"
+    effective_from: "2026-03-11"
+    applicable_business_activity: "All licensed/registered FBOs"
+    rule_type: "note"
+    condition:
+      always: true
+    outcome: "PERPETUAL_VALIDITY_NOTE"
+    explanation: "Licenses and registrations remain valid unless suspended, cancelled, or surrendered. Failure to pay annual fees or file required returns results in deemed suspension; closure requires written surrender within 30 days (no refund)."
+
+  - rule_id: RULE-010
+    source_id: SRC-002
+    clause_reference: "Reg 3(a)(ii) inserting Reg 2.1.1(7); corroborated by SRC-004 Annexure-1 Q8"
+    effective_from: "2026-03-11"
+    applicable_business_activity: "Street food vendors / hawkers / food trucks / carts"
+    rule_type: "scope_guard"
+    condition:
+      field: "street_vendor_act_registered"
+      op: "eq"
+      value: true
+    outcome: "ESCALATE"
+    explanation: "Street food vendors, hawkers, food trucks, and carts registered under the Street Vendors Act, 2014 are deemed registered under the FSS Act, 2006 (must still comply with Schedule 4 hygiene). This is outside NiyamSetu's small food manufacturer journey."
+
+  - rule_id: RULE-012
+    source_id: SRC-001
+    clause_reference: "Schedule 2, Annexure-2 (p.20) [see Reg 2.1.3]"
+    effective_from: "2011-08-05"
+    applicable_business_activity: "Food manufacturer (State or Central / Form B)"
+    rule_type: "checklist"
+    condition:
+      pathway_in: ["STATE", "CENTRAL"]
+    outcome: "DOC_CHECKLIST_FORM_B"
+    explanation: "Official 18-item Form B document list for State/Central license applications (verify any post-2021 FoSCoS portal simplifications; never collect Aadhaar/PAN numbers in NiyamSetu)."
+    requirements:
+      - { requirement_id: "FORM-B-01", label: "Form-B duly completed and signed", status: "applicable" }
+      - { requirement_id: "FORM-B-02", label: "Blueprint/layout plan of processing unit (dimensions & area allocation)", status: "applicable" }
+      - { requirement_id: "FORM-B-03", label: "List of Directors/Partners/Proprietor with contact details", status: "applicable" }
+      - { requirement_id: "FORM-B-04", label: "List of equipment and machinery with number, installed capacity, and HP", status: "applicable" }
+      - { requirement_id: "FORM-B-05", label: "Government-issued photo ID and address proof of authorised signatory (do not store Aadhaar/PAN numbers)", status: "applicable" }
+      - { requirement_id: "FORM-B-06", label: "List of food categories desired to be manufactured", status: "applicable" }
+      - { requirement_id: "FORM-B-07", label: "Authority letter nominating responsible person and alternate", status: "applicable" }
+      - { requirement_id: "FORM-B-08", label: "Chemical & bacteriological water analysis report from recognised/public health lab", status: "applicable" }
+      - { requirement_id: "FORM-B-09", label: "Proof of possession of premises (sale deed / rent agreement / electricity bill)", status: "applicable" }
+      - { requirement_id: "FORM-B-10", label: "Constitution proof (Partnership Deed / Affidavit / MoA & AoA)", status: "applicable" }
+      - { requirement_id: "FORM-B-11", label: "Cooperative Act registration certificate (if Cooperative)", status: "conditional" }
+      - { requirement_id: "FORM-B-12", label: "NOC from manufacturer (if Re-labeller)", status: "conditional" }
+      - { requirement_id: "FORM-B-13", label: "Food Safety Management System (FSMS) plan or certificate, if any", status: "conditional" }
+      - { requirement_id: "FORM-B-14", label: "Source of milk / procurement plan (if Dairy unit)", status: "conditional" }
+      - { requirement_id: "FORM-B-15", label: "Source of raw material (if Meat processing unit)", status: "conditional" }
+      - { requirement_id: "FORM-B-16", label: "Pesticide residues report of water (if packaged drinking/mineral/carbonated water)", status: "conditional" }
+      - { requirement_id: "FORM-B-17", label: "Recall plan with distribution details, wherever applicable", status: "conditional" }
+      - { requirement_id: "FORM-B-18", label: "NOC from Municipality/local body & State Pollution Control Board (except notified industrial area)", status: "conditional" }
+
+  - rule_id: RULE-014
+    source_id: SRC-003
+    clause_reference: "Para 4-5; SRC-002 Reg 2 (amending Reg 1.2.1(4)); SRC-004 Q2, Q6-Q7, Q10-Q11"
+    effective_from: "2011-08-05"
+    effective_until: "2026-03-31"
+    applicable_business_activity: "General food business (manufacturer)"
+    rule_type: "historical_marker"
+    condition:
+      superseded: true
+    outcome: "SUPERSEDED_BY_RULE_001_003"
+    explanation: "Legacy INR 12 lakh / 100 kg/L/day and INR 20 crore thresholds were superseded effective 01.04.2026. Existing FBO migration via FoSCoS is automatic on self-declaration with no modification fee and unchanged licence number."

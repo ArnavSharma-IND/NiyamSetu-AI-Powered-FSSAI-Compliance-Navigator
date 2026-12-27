@@ -1,16 +1,43 @@
-"""NiyamSetu FastAPI entrypoint (Phase 1 foundation)."""
+"""NiyamSetu FastAPI entrypoint (Phase 2: health + session/rule-engine routes)."""
 
+from __future__ import annotations
+
+import logging
 import os
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-APP_VERSION = "0.1.0"
+from app import db
+from app.retrieval import seed_sources
+from app.routes import router as sessions_router
+
+APP_VERSION = "0.2.0"
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    conn = db.connect_db()
+    try:
+        db.init_db(conn)
+        seed_sources(conn)
+    finally:
+        conn.close()
+    yield
+
 
 app = FastAPI(
     title="NiyamSetu API",
     description="FSSAI registration/licence readiness guidance (no government submission).",
     version=APP_VERSION,
+    lifespan=lifespan,
 )
 
 raw_origins = os.getenv(
@@ -26,6 +53,8 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type"],
 )
+
+app.include_router(sessions_router)
 
 
 @app.get("/health")
