@@ -156,3 +156,120 @@ def test_no_eval_used_in_engine() -> None:
 def test_invalid_turnover_raises_value_error(bad_turnover: object) -> None:
     with pytest.raises(ValueError):
         evaluate_facts([_fact("annual_turnover_inr", bad_turnover)])
+
+
+def test_dairy_missing_capacities_require_clarification_uq003() -> None:
+    # Missing both dairy capacity fields
+    both_missing = evaluate_facts([_fact("business_activity", "dairy"), _fact("annual_turnover_inr", 9_500_000)])
+    assert both_missing.pathway == Pathway.NEEDS_CLARIFICATION
+    assert both_missing.verdict_decided is False
+    assert "UQ-003" in both_missing.unresolved_questions
+    assert both_missing.next_question is not None
+
+    # Missing daily_milk_litres only
+    miss_daily = evaluate_facts([
+        _fact("business_activity", "dairy"),
+        _fact("annual_turnover_inr", 9_500_000),
+        _fact("annual_milk_solids_mt", 100),
+    ])
+    assert miss_daily.pathway == Pathway.NEEDS_CLARIFICATION
+    assert "daily liquid milk" in (miss_daily.next_question or "")
+    assert "UQ-003" in miss_daily.unresolved_questions
+
+    # Missing annual_milk_solids_mt only
+    miss_annual = evaluate_facts([
+        _fact("business_activity", "dairy"),
+        _fact("annual_turnover_inr", 9_500_000),
+        _fact("daily_milk_litres", 500),
+    ])
+    assert miss_annual.pathway == Pathway.NEEDS_CLARIFICATION
+    assert "annual milk solids" in (miss_annual.next_question or "")
+    assert "UQ-003" in miss_annual.unresolved_questions
+
+
+def test_dairy_explicit_zero_vs_proposed_vs_conflicting_vs_nonzero() -> None:
+    # Explicit confirmed zeros are distinct from missing -> evaluates turnover band
+    zeros = evaluate_facts([
+        _fact("business_activity", "dairy"),
+        _fact("annual_turnover_inr", 9_500_000),
+        _fact("daily_milk_litres", 0),
+        _fact("annual_milk_solids_mt", 0),
+    ])
+    assert zeros.pathway == Pathway.REGISTRATION
+    assert zeros.verdict_decided is True
+
+    # Proposed (unconfirmed) capacity is ignored -> NEEDS_CLARIFICATION
+    proposed = evaluate_facts([
+        _fact("business_activity", "dairy"),
+        _fact("annual_turnover_inr", 9_500_000),
+        _fact("daily_milk_litres", 500, status=FactStatus.PROPOSED),
+        _fact("annual_milk_solids_mt", 0),
+    ])
+    assert proposed.pathway == Pathway.NEEDS_CLARIFICATION
+    assert "UQ-003" in proposed.unresolved_questions
+
+    # Conflicting capacity -> NEEDS_CLARIFICATION
+    conflicting = evaluate_facts([
+        _fact("business_activity", "dairy"),
+        _fact("annual_turnover_inr", 9_500_000),
+        _fact("daily_milk_litres", 60_000, status=FactStatus.CONFLICTING),
+        _fact("annual_milk_solids_mt", 0),
+    ])
+    assert conflicting.pathway == Pathway.NEEDS_CLARIFICATION
+
+    # Confirmed high non-zero annual_milk_solids_mt -> ESCALATE (even if daily is missing)
+    high_solids = evaluate_facts([
+        _fact("business_activity", "dairy"),
+        _fact("annual_turnover_inr", 9_500_000),
+        _fact("annual_milk_solids_mt", 2_600),
+    ])
+    assert high_solids.pathway == Pathway.ESCALATE
+    assert "UQ-003" in high_solids.unresolved_questions
+    assert "SRC-001" in high_solids.source_ids and "SRC-003" in high_solids.source_ids
+
+
+def test_meat_missing_capacities_require_clarification_uq003() -> None:
+    miss_daily = evaluate_facts([
+        _fact("business_activity", "meat_processing"),
+        _fact("annual_turnover_inr", 10_000_000),
+        _fact("annual_meat_mt", 50),
+    ])
+    assert miss_daily.pathway == Pathway.NEEDS_CLARIFICATION
+    assert "daily meat processing" in (miss_daily.next_question or "")
+    assert "UQ-003" in miss_daily.unresolved_questions
+
+    miss_annual = evaluate_facts([
+        _fact("business_activity", "meat_processing"),
+        _fact("annual_turnover_inr", 10_000_000),
+        _fact("daily_meat_kg", 200),
+    ])
+    assert miss_annual.pathway == Pathway.NEEDS_CLARIFICATION
+    assert "annual meat processing" in (miss_annual.next_question or "")
+    assert "UQ-003" in miss_annual.unresolved_questions
+
+    zeros = evaluate_facts([
+        _fact("business_activity", "meat_processing"),
+        _fact("annual_turnover_inr", 10_000_000),
+        _fact("daily_meat_kg", 0),
+        _fact("annual_meat_mt", 0),
+    ])
+    assert zeros.pathway == Pathway.REGISTRATION
+    assert zeros.verdict_decided is True
+
+    high_annual = evaluate_facts([
+        _fact("business_activity", "meat_processing"),
+        _fact("annual_turnover_inr", 10_000_000),
+        _fact("annual_meat_mt", 160),
+    ])
+    assert high_annual.pathway == Pathway.ESCALATE
+    assert "UQ-003" in high_annual.unresolved_questions
+    assert "SRC-001" in high_annual.source_ids and "SRC-003" in high_annual.source_ids
+
+
+def test_unrelated_activity_not_blocked_by_missing_dairy_or_meat_fields() -> None:
+    res = evaluate_facts([
+        _fact("business_activity", "general_manufacturing"),
+        _fact("annual_turnover_inr", 12_000_000),
+    ])
+    assert res.pathway == Pathway.REGISTRATION
+    assert res.verdict_decided is True

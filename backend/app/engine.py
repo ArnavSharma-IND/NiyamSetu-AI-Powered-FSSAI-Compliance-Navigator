@@ -253,12 +253,15 @@ def evaluate_facts(
         )
 
     # 9. UQ-003: Unresolved interaction between legacy Schedule 1 capacity limits and
-    # the 13 March 2026 turnover order. Do NOT force a turnover-only verdict!
+    # the 13 March 2026 turnover order. Never coerce missing capacity to zero, and do
+    # NOT force a turnover-only verdict when required capacity facts are absent or high!
     if turnover <= 500_000_000:
         if activity == BusinessActivity.DAIRY.value:
-            milk_lpd = confirmed_map.get("daily_milk_litres") or 0
-            milk_mt_yr = confirmed_map.get("annual_milk_solids_mt") or 0
-            if milk_lpd > 50_000 or milk_mt_yr > 2_500:
+            milk_lpd = confirmed_map.get("daily_milk_litres")
+            milk_mt_yr = confirmed_map.get("annual_milk_solids_mt")
+            if (milk_lpd is not None and milk_lpd > 50_000) or (
+                milk_mt_yr is not None and milk_mt_yr > 2_500
+            ):
                 return EvaluationResult(
                     pathway=Pathway.ESCALATE,
                     verdict_decided=False,
@@ -272,11 +275,34 @@ def evaluate_facts(
                         "Because SRC-003 Para 4 and SRC-004 Q3 do not explicitly clarify precedence, do not guess — escalate."
                     ),
                 )
+            missing_dairy: list[str] = []
+            if milk_lpd is None:
+                missing_dairy.append("daily liquid milk handling (L/day)")
+            if milk_mt_yr is None:
+                missing_dairy.append("annual milk solids capacity (MT/year)")
+            if missing_dairy:
+                missing_label = " and ".join(missing_dairy)
+                return EvaluationResult(
+                    pathway=Pathway.NEEDS_CLARIFICATION,
+                    verdict_decided=False,
+                    rule_version=rule_version,
+                    matched_rule_ids=[],
+                    source_ids=["SRC-001", "SRC-003"],
+                    unresolved_questions=["UQ-003"],
+                    reason=(
+                        f"Missing confirmed dairy capacity ({missing_label}). "
+                        "Missing capacity cannot be treated as zero because the interaction between "
+                        "Schedule 1 Item I (SRC-001 p.10) and SRC-003 turnover limits remains unresolved (UQ-003)."
+                    ),
+                    next_question=f"Please provide and confirm your {missing_label} (enter 0 if not applicable).",
+                )
 
         if activity == BusinessActivity.MEAT_PROCESSING.value:
-            meat_kg = confirmed_map.get("daily_meat_kg") or 0
-            meat_mt_yr = confirmed_map.get("annual_meat_mt") or 0
-            if meat_kg > 500 or meat_mt_yr > 150:
+            meat_kg = confirmed_map.get("daily_meat_kg")
+            meat_mt_yr = confirmed_map.get("annual_meat_mt")
+            if (meat_kg is not None and meat_kg > 500) or (
+                meat_mt_yr is not None and meat_mt_yr > 150
+            ):
                 return EvaluationResult(
                     pathway=Pathway.ESCALATE,
                     verdict_decided=False,
@@ -290,9 +316,34 @@ def evaluate_facts(
                         "Escalate rather than forcing a turnover-only answer."
                     ),
                 )
+            missing_meat: list[str] = []
+            if meat_kg is None:
+                missing_meat.append("daily meat processing capacity (kg/day)")
+            if meat_mt_yr is None:
+                missing_meat.append("annual meat processing capacity (MT/year)")
+            if missing_meat:
+                missing_label = " and ".join(missing_meat)
+                return EvaluationResult(
+                    pathway=Pathway.NEEDS_CLARIFICATION,
+                    verdict_decided=False,
+                    rule_version=rule_version,
+                    matched_rule_ids=[],
+                    source_ids=["SRC-001", "SRC-003"],
+                    unresolved_questions=["UQ-003"],
+                    reason=(
+                        f"Missing confirmed meat processing capacity ({missing_label}). "
+                        "Missing capacity cannot be treated as zero because the interaction between "
+                        "Schedule 1 Item IV (SRC-001 p.10) and SRC-003 turnover limits remains unresolved (UQ-003)."
+                    ),
+                    next_question=f"Please provide and confirm your {missing_label} (enter 0 if not applicable).",
+                )
 
-        daily_mt = confirmed_map.get("daily_capacity_mt") or 0
-        if activity != BusinessActivity.GRAIN_CEREAL_PULSE_MILLING.value and daily_mt > 2.0:
+        daily_mt = confirmed_map.get("daily_capacity_mt")
+        if (
+            activity != BusinessActivity.GRAIN_CEREAL_PULSE_MILLING.value
+            and daily_mt is not None
+            and daily_mt > 2.0
+        ):
             return EvaluationResult(
                 pathway=Pathway.ESCALATE,
                 verdict_decided=False,
