@@ -13,7 +13,7 @@
   <img src="docs/assets/niyamsetu-badges.svg" alt="Stack badges: Python 3.13, FastAPI 0.115, React 18, TypeScript 5.7, Vite 6.2, SQLite FTS5, 7 Verified Rules, Docker" width="100%">
 </p>
 
-> **Readiness guidance only, not an approval.** NiyamSetu never submits applications to FSSAI or FoSCoS, never claims government approval or legal advice, and uses synthetic data only. Do not enter Aadhaar or PAN numbers. See [docs/PROJECT_RULES.md](docs/PROJECT_RULES.md).
+**IMPORTANT:** This is a documentation and visual-assets task only. Do not modify application source code, backend logic, frontend functionality, regulatory rules, datasets, dependencies, or existing project functionality.
 
 ---
 
@@ -36,11 +36,17 @@ Small food businesses in India face fragmented regulatory rules across FSSAI Reg
   <img src="docs/assets/niyamsetu-workflow.svg" alt="NiyamSetu workflow diagram: SPEAK proposes facts, an explicit Human Confirmation Gate isolates unconfirmed inputs, DECIDE runs the deterministic YAML rule engine over 7 VERIFIED rules, and PREPARE builds the readiness pack and checklist" width="100%">
 </p>
 
-**Central invariant:** Speech, typed input, and document extraction/OCR may only **propose** facts. Only **explicitly user-confirmed facts** reach the deterministic rule engine, and **only the deterministic rule engine decides** the readiness pathway.
+Theme:
+- Background: near-black `#0D0D0D`
+- Primary accent: amber `#F0A24C`
+- Secondary brown: `#5A3418`
+- White headlines and muted grey descriptions.
+- Premium, cinematic, minimal and sophisticated.
+- Use subtle gradients, depth, layered objects, shadows and isometric perspective.
 
----
+Avoid generic AI-generated-looking layouts, excessive emojis, excessive badges and clutter.
 
-## Implemented Features (Phases 0–8)
+## 2. Create a custom 3D hero asset
 
 ### Intake, Documents & Extraction
 | Capability | Implementation |
@@ -71,7 +77,7 @@ Small food businesses in India face fragmented regulatory rules across FSSAI Reg
 - SQLite `foreign_keys=1` and `busy_timeout=5000` with parameterized queries throughout.
 - Non-root backend Dockerfile (`appuser`) and reproducible `npm ci` frontend Dockerfile.
 
----
+`docs/assets/niyamsetu-hero.svg`
 
 ## Architecture & Technology Stack
 
@@ -84,9 +90,14 @@ Small food businesses in India face fragmented regulatory rules across FSSAI Reg
 | **Speech** | Browser-native Web Speech API | Optional voice input with editable transcript and typed fallback |
 | **Containers** | Docker Compose | Localhost-bound (`127.0.0.1`) backend (`8000`) and frontend (`5173`) |
 
----
+Requirements:
+- SVG must render correctly on GitHub.
+- No JavaScript, external scripts, embedded HTML or `foreignObject`.
+- No external image dependencies.
+- Keep the illustration responsive and lightweight.
+- Ensure the important composition remains visible at desktop and mobile widths.
 
-## Project Structure
+## 3. README structure
 
 ```text
 NiyamSetu/
@@ -127,9 +138,21 @@ NiyamSetu/
     └── *.md                     # Project rules, Phase 0–8 reports, security audit, demo runbook
 ```
 
----
+1. Hero banner.
+2. NiyamSetu title and concise project description.
+3. Technology badges.
+4. Project introduction and problem statement.
+5. Core workflow: SPEAK → CONFIRM → DECIDE → PREPARE.
+6. Implemented features, presented in visually structured sections.
+7. Architecture and technology stack.
+8. Project structure.
+9. Installation and setup.
+10. Testing and verification.
+11. Regulatory safety and known limitations.
+12. Project status and team.
+13. Documentation links.
 
-## Installation & Setup (Local)
+Use GitHub-compatible Markdown and tables where useful.
 
 ### Prerequisites
 - **Python 3.13+**
@@ -174,9 +197,9 @@ docker compose up --build
 
 > *Live Docker Compose startup was **not** executed in this build environment because the Docker daemon was offline; `docker compose config` validated cleanly.*
 
----
+Preserve all useful setup commands, testing instructions and documentation links.
 
-## Testing & Verification
+## 5. GitHub compatibility
 
 ### Backend (45 tests)
 
@@ -201,9 +224,13 @@ npm run build
 python -c "import csv; rules=list(csv.DictReader(open('data/rules_sheet.csv', encoding='utf-8'))); cases=list(csv.DictReader(open('data/cases.csv', encoding='utf-8'))); r_map={r['rule_id']:r for r in rules}; assert len(rules)==14 and sum(r['verification_status']=='VERIFIED' for r in rules)==7 and len(cases)==30 and sum(c['verification_status']=='VERIFIED' for c in cases)==15 and sum(c['verification_status']=='UNRESOLVED' for c in cases)==10 and sum(c['verification_status']=='HOLDOUT' for c in cases)==5 and not [(c['case_id'],ru) for c in cases if c['verification_status']=='VERIFIED' for ru in c['rule_id'].split(';') if r_map[ru]['verification_status']!='VERIFIED']; print('FINAL_REGULATORY_INTEGRITY: PASS')"
 ```
 
----
+## 7. Git requirements
 
-## Regulatory Safety & Known Limitations
+- Inspect branch, HEAD and working-tree status first.
+- Preserve all unrelated changes and untracked files.
+- Do not amend or rewrite commits.
+- Do not push.
+- Create a separate local commit only after successful validation:
 
 | Area | Status / Limitation |
 |---|---|
@@ -217,7 +244,7 @@ python -c "import csv; rules=list(csv.DictReader(open('data/rules_sheet.csv', en
 | **Authentication (`S-09`)** | Not implemented. Bind to `localhost` for local demonstrations; add authentication, TLS, and strict production CORS before any public hosting. |
 | **Dev-dependency advisories (`S-06`)** | `npm audit` reports 7 dev-only vulnerabilities (0 production). Deferred pending compatibility pass. |
 
----
+Write a completion report documenting assets created, design changes, validation and commit hash.
 
 ## Project Status & Team
 
