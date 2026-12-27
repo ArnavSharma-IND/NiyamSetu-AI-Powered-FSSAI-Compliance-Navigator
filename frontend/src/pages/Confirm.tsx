@@ -65,13 +65,33 @@ export function Confirm({
   isBusy,
   error,
 }: ConfirmProps) {
-  const initialTurnover = getFactValue<number>(facts, "annual_turnover_inr");
+  const initialTurnover = getFactValue<number | null>(facts, "annual_turnover_inr");
   const initialActivity = getFactValue<BusinessActivity>(facts, "business_activity") ?? "general_manufacturing";
-  const initialCapacity = getFactValue<number>(facts, "daily_capacity_mt");
+  const initialCapacity = getFactValue<number | null>(facts, "daily_capacity_mt");
+  const initialMilkLitres = getFactValue<number | null>(facts, "daily_milk_litres");
+  const initialMilkSolids = getFactValue<number | null>(facts, "annual_milk_solids_mt");
+  const initialMeatKg = getFactValue<number | null>(facts, "daily_meat_kg");
+  const initialMeatMt = getFactValue<number | null>(facts, "annual_meat_mt");
 
-  const [turnover, setTurnover] = useState<string>(initialTurnover !== undefined ? String(initialTurnover) : "");
+  const [turnover, setTurnover] = useState<string>(
+    initialTurnover !== undefined && initialTurnover !== null ? String(initialTurnover) : "",
+  );
   const [activity, setActivity] = useState<BusinessActivity>(initialActivity);
-  const [capacityMt, setCapacityMt] = useState<string>(initialCapacity !== undefined ? String(initialCapacity) : "");
+  const [capacityMt, setCapacityMt] = useState<string>(
+    initialCapacity !== undefined && initialCapacity !== null ? String(initialCapacity) : "",
+  );
+  const [dailyMilkLitres, setDailyMilkLitres] = useState<string>(
+    initialMilkLitres !== undefined && initialMilkLitres !== null ? String(initialMilkLitres) : "",
+  );
+  const [annualMilkSolidsMt, setAnnualMilkSolidsMt] = useState<string>(
+    initialMilkSolids !== undefined && initialMilkSolids !== null ? String(initialMilkSolids) : "",
+  );
+  const [dailyMeatKg, setDailyMeatKg] = useState<string>(
+    initialMeatKg !== undefined && initialMeatKg !== null ? String(initialMeatKg) : "",
+  );
+  const [annualMeatMt, setAnnualMeatMt] = useState<string>(
+    initialMeatMt !== undefined && initialMeatMt !== null ? String(initialMeatMt) : "",
+  );
   const [isEou, setIsEou] = useState<boolean>(Boolean(getFactValue<boolean>(facts, "is_100_percent_eou")));
   const [importsIngredients, setImportsIngredients] = useState<boolean>(
     Boolean(getFactValue<boolean>(facts, "imports_commercial_ingredients")),
@@ -97,22 +117,25 @@ export function Confirm({
       return;
     }
 
-    const parsedTurnover = turnover.trim() === "" ? null : Number(turnover);
-    if (parsedTurnover !== null && (Number.isNaN(parsedTurnover) || parsedTurnover < 0)) {
-      setValidationError("Annual turnover must be a non-negative number in INR.");
-      return;
-    }
+    const parseOptionalMetric = (raw: string, label: string): number | null | "invalid" => {
+      if (raw.trim() === "") return null;
+      const n = Number(raw);
+      if (Number.isNaN(n) || n < 0) {
+        setValidationError(`${label} must be a non-negative number.`);
+        return "invalid";
+      }
+      return n;
+    };
 
-    const parsedCap = capacityMt.trim() === "" ? null : Number(capacityMt);
-    if (parsedCap !== null && (Number.isNaN(parsedCap) || parsedCap < 0)) {
-      setValidationError("Daily capacity must be a non-negative number in MT/day.");
-      return;
-    }
-
-    setValidationError(null);
+    const parsedTurnover = parseOptionalMetric(turnover, "Annual turnover (INR)");
+    if (parsedTurnover === "invalid") return;
+    const parsedCap = parseOptionalMetric(capacityMt, "Daily capacity (MT/day)");
+    if (parsedCap === "invalid") return;
 
     const updates: FactUpdateItem[] = [
       { key: "business_activity", value: activity, origin: "typed", status: "confirmed" },
+      { key: "annual_turnover_inr", value: parsedTurnover, origin: "typed", status: "confirmed" },
+      { key: "daily_capacity_mt", value: parsedCap, origin: "typed", status: "confirmed" },
       { key: "is_100_percent_eou", value: isEou, origin: "typed", status: "confirmed" },
       {
         key: "imports_commercial_ingredients",
@@ -124,24 +147,29 @@ export function Confirm({
       { key: "sells_via_ecommerce", value: sellsOnline, origin: "typed", status: "confirmed" },
     ];
 
-    if (parsedTurnover !== null) {
-      updates.push({
-        key: "annual_turnover_inr",
-        value: parsedTurnover,
-        origin: "typed",
-        status: "confirmed",
-      });
+    if (activity === "dairy") {
+      const milkLpd = parseOptionalMetric(dailyMilkLitres, "Daily liquid milk (L/day)");
+      if (milkLpd === "invalid") return;
+      const milkSolids = parseOptionalMetric(annualMilkSolidsMt, "Annual milk solids (MT/year)");
+      if (milkSolids === "invalid") return;
+      updates.push(
+        { key: "daily_milk_litres", value: milkLpd, origin: "typed", status: "confirmed" },
+        { key: "annual_milk_solids_mt", value: milkSolids, origin: "typed", status: "confirmed" },
+      );
     }
 
-    if (parsedCap !== null) {
-      updates.push({
-        key: "daily_capacity_mt",
-        value: parsedCap,
-        origin: "typed",
-        status: "confirmed",
-      });
+    if (activity === "meat_processing") {
+      const meatKg = parseOptionalMetric(dailyMeatKg, "Daily meat processing (kg/day)");
+      if (meatKg === "invalid") return;
+      const meatMt = parseOptionalMetric(annualMeatMt, "Annual meat processing (MT/year)");
+      if (meatMt === "invalid") return;
+      updates.push(
+        { key: "daily_meat_kg", value: meatKg, origin: "typed", status: "confirmed" },
+        { key: "annual_meat_mt", value: meatMt, origin: "typed", status: "confirmed" },
+      );
     }
 
+    setValidationError(null);
     await onConfirmAndEvaluate(updates);
   }
 
@@ -227,6 +255,98 @@ export function Confirm({
             ))}
           </select>
         </div>
+
+        {activity === "dairy" && (
+          <fieldset className="rounded-xl border border-[#F0A24C]/25 bg-[#1D1510]/35 p-4">
+            <legend className="px-1 text-xs font-medium text-[#F6C98F]">
+              Dairy capacity details (optional, checks UQ-003)
+            </legend>
+            <div className="mt-2 grid gap-4 sm:grid-cols-2">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="fact-milk-litres" className="text-xs font-medium text-[#ADADAD]">
+                    Daily liquid milk (L/day)
+                  </label>
+                  {statusPill(getFactStatus(facts, "daily_milk_litres"))}
+                </div>
+                <input
+                  id="fact-milk-litres"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={dailyMilkLitres}
+                  onChange={(e) => setDailyMilkLitres(e.target.value)}
+                  placeholder="e.g. 60000"
+                  className="mt-1.5 w-full rounded-xl border border-white/15 bg-[#0D0D0D] px-3.5 py-2.5 text-sm text-white placeholder-[#7D7D7D] focus:border-[#F0A24C]/70 focus:outline-none"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="fact-milk-solids" className="text-xs font-medium text-[#ADADAD]">
+                    Annual milk solids (MT/year)
+                  </label>
+                  {statusPill(getFactStatus(facts, "annual_milk_solids_mt"))}
+                </div>
+                <input
+                  id="fact-milk-solids"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={annualMilkSolidsMt}
+                  onChange={(e) => setAnnualMilkSolidsMt(e.target.value)}
+                  placeholder="e.g. 2600"
+                  className="mt-1.5 w-full rounded-xl border border-white/15 bg-[#0D0D0D] px-3.5 py-2.5 text-sm text-white placeholder-[#7D7D7D] focus:border-[#F0A24C]/70 focus:outline-none"
+                />
+              </div>
+            </div>
+          </fieldset>
+        )}
+
+        {activity === "meat_processing" && (
+          <fieldset className="rounded-xl border border-[#F0A24C]/25 bg-[#1D1510]/35 p-4">
+            <legend className="px-1 text-xs font-medium text-[#F6C98F]">
+              Meat processing capacity details (optional, checks UQ-003)
+            </legend>
+            <div className="mt-2 grid gap-4 sm:grid-cols-2">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="fact-meat-kg" className="text-xs font-medium text-[#ADADAD]">
+                    Daily meat processing (kg/day)
+                  </label>
+                  {statusPill(getFactStatus(facts, "daily_meat_kg"))}
+                </div>
+                <input
+                  id="fact-meat-kg"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={dailyMeatKg}
+                  onChange={(e) => setDailyMeatKg(e.target.value)}
+                  placeholder="e.g. 600"
+                  className="mt-1.5 w-full rounded-xl border border-white/15 bg-[#0D0D0D] px-3.5 py-2.5 text-sm text-white placeholder-[#7D7D7D] focus:border-[#F0A24C]/70 focus:outline-none"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="fact-meat-mt" className="text-xs font-medium text-[#ADADAD]">
+                    Annual meat processing (MT/year)
+                  </label>
+                  {statusPill(getFactStatus(facts, "annual_meat_mt"))}
+                </div>
+                <input
+                  id="fact-meat-mt"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={annualMeatMt}
+                  onChange={(e) => setAnnualMeatMt(e.target.value)}
+                  placeholder="e.g. 160"
+                  className="mt-1.5 w-full rounded-xl border border-white/15 bg-[#0D0D0D] px-3.5 py-2.5 text-sm text-white placeholder-[#7D7D7D] focus:border-[#F0A24C]/70 focus:outline-none"
+                />
+              </div>
+            </div>
+          </fieldset>
+        )}
 
         <fieldset className="rounded-xl border border-white/10 bg-black/25 p-4">
           <legend className="px-1 text-xs font-medium text-[#ADADAD]">

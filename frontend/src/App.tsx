@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  ApiError,
   createSession,
   deleteSession,
   evaluateSession,
@@ -20,6 +21,43 @@ import { Landing } from "./pages/Landing";
 import { Result } from "./pages/Result";
 
 type View = "landing" | AppStep;
+
+/**
+ * Deterministically reconcile newly proposed facts with existing session facts.
+ * - Unchanged facts retain their existing status (e.g. confirmed stays confirmed).
+ * - New keys are added as proposed.
+ * - If a previously confirmed fact receives a different value, it becomes conflicting.
+ * - If an unconfirmed/conflicting fact receives a new value, the new proposed value wins.
+ */
+export function reconcileProposedFacts(
+  existing: FactRecord[],
+  incoming: FactRecord[],
+): FactRecord[] {
+  const map = new Map<string, FactRecord>();
+  for (const fact of existing) {
+    map.set(fact.key, fact);
+  }
+  for (const next of incoming) {
+    const prev = map.get(next.key);
+    if (!prev) {
+      map.set(next.key, next);
+      continue;
+    }
+    const sameValue = JSON.stringify(prev.value) === JSON.stringify(next.value);
+    if (sameValue) {
+      continue;
+    }
+    if (prev.status === "confirmed") {
+      map.set(next.key, {
+        ...next,
+        status: "conflicting",
+      });
+    } else {
+      map.set(next.key, next);
+    }
+  }
+  return Array.from(map.values());
+}
 
 export default function App() {
   const [view, setView] = useState<View>("landing");
@@ -64,11 +102,17 @@ export default function App() {
     try {
       const sid = await ensureSession(language);
       const res = await submitText(sid, text);
-      setFacts(res.proposed_facts);
+      setApiHealthy(true);
+      setFacts((prev) => reconcileProposedFacts(prev, res.proposed_facts));
       setView("confirm");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to reach the NiyamSetu API.");
-      setApiHealthy(false);
+      if (err instanceof ApiError) {
+        // Server responded with an HTTP status (e.g. 422/404/500), so it is reachable.
+        setApiHealthy(true);
+      } else {
+        setApiHealthy(false);
+      }
     } finally {
       setIsBusy(false);
     }
@@ -82,10 +126,14 @@ export default function App() {
       const updated = await patchFacts(sid, updates);
       setFacts(updated);
       const evalRes = await evaluateSession(sid);
+      setApiHealthy(true);
       setResult(evalRes);
       setView("result");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Evaluation failed. Please try again.");
+      if (!(err instanceof ApiError)) {
+        setApiHealthy(false);
+      }
     } finally {
       setIsBusy(false);
     }
@@ -98,6 +146,7 @@ export default function App() {
       if (sessionId) {
         await deleteSession(sessionId);
       }
+      setApiHealthy(true);
       setSessionId(null);
       setFacts([]);
       setResult(null);
@@ -106,6 +155,10 @@ export default function App() {
       setView("landing");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to delete session.");
+      setShowDeleteModal(false);
+      if (!(err instanceof ApiError)) {
+        setApiHealthy(false);
+      }
     } finally {
       setIsBusy(false);
     }
@@ -242,6 +295,15 @@ export default function App() {
             onEditFacts={() => setView("confirm")}
             onDeleteRequest={() => setShowDeleteModal(true)}
           />
+        )}
+
+        {error && (view === "result" || view === "checklist") && (
+          <div
+            className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-sm text-rose-200"
+            role="alert"
+          >
+            {error}
+          </div>
         )}
       </main>
 
