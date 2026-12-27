@@ -10,8 +10,11 @@ import {
   FactRecord,
   FactUpdateItem,
   fetchHealth,
+  listExtractions,
+  listFacts,
   patchFacts,
   processDocument,
+  reviewExtraction,
   submitText,
   SupportedLanguage,
   uploadDocument,
@@ -180,11 +183,46 @@ export default function App() {
     try {
       if (sessionId) {
         await deleteDocument(sessionId, documentId);
+        const [refreshedFacts, refreshedExtractions] = await Promise.all([
+          listFacts(sessionId),
+          listExtractions(sessionId),
+        ]);
+        setFacts(refreshedFacts);
+        setExtractedFacts(refreshedExtractions);
       }
       setDocuments((prev) => prev.filter((d) => d.id !== documentId));
-      setExtractedFacts((prev) => prev.filter((ef) => ef.document_id !== documentId));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to remove document.");
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleReviewExtraction(
+    extractionId: number,
+    action: "confirm" | "reject" | "leave_unresolved",
+    editedValue?: unknown,
+    resolveConflict = false,
+  ) {
+    setIsBusy(true);
+    setError(null);
+    try {
+      const sid = await ensureSession(language);
+      const res = await reviewExtraction(sid, extractionId, {
+        action,
+        value: editedValue,
+        resolve_conflict: resolveConflict,
+      });
+      setApiHealthy(true);
+      setFacts(res.updated_facts);
+      setExtractedFacts((prev) =>
+        prev.map((ef) => (ef.id === extractionId ? res.extraction : ef)),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to review extracted fact.");
+      if (!(err instanceof ApiError)) {
+        setApiHealthy(false);
+      }
     } finally {
       setIsBusy(false);
     }
@@ -338,6 +376,7 @@ export default function App() {
             onUploadDocument={handleUploadDocument}
             onProcessDocument={handleProcessDocument}
             onDeleteDocument={handleDeleteDocument}
+            onReviewExtraction={handleReviewExtraction}
             onContinueToConfirm={() => setView("confirm")}
             isBusy={isBusy}
             error={error}

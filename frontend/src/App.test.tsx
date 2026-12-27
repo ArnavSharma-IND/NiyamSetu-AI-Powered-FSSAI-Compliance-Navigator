@@ -363,4 +363,129 @@ describe("NiyamSetu Frontend Journey", () => {
     fireEvent.click(screen.getByRole("button", { name: /Check my readiness/i }));
     expect(screen.getByText(/Voice recognition is unavailable in this browser/i)).toBeInTheDocument();
   });
+
+  it("supports individual candidate edit/confirm, reject, conflict checkbox, and doc remove confirm", async () => {
+    let reviewedPayloads: Array<{ action: string; value?: unknown; resolve_conflict?: boolean }> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const target = String(url);
+      if (target.endsWith("/health")) {
+        return mockJsonResponse({ status: "ok", service: "niyamsetu-api", version: "0.2.0" });
+      }
+      if (target.endsWith("/sessions") && init?.method === "POST") {
+        return mockJsonResponse(
+          { id: "s5", language: "en", state: "COLLECT", rule_version: "2026.04.01-v1", created_at: "2026-12-27T00:00:00Z" },
+          201,
+        );
+      }
+      if (target.endsWith("/sessions/s5/documents") && init?.method === "POST") {
+        return mockJsonResponse(
+          {
+            id: "doc-1",
+            session_id: "s5",
+            filename: "sample.pdf",
+            content_type: "application/pdf",
+            size_bytes: 2048,
+            status: "uploaded",
+            text_preview: null,
+            error_message: null,
+            created_at: "2026-12-27T00:00:00Z",
+          },
+          201,
+        );
+      }
+      if (target.endsWith("/sessions/s5/documents/doc-1/process")) {
+        return mockJsonResponse({
+          document: {
+            id: "doc-1",
+            session_id: "s5",
+            filename: "sample.pdf",
+            content_type: "application/pdf",
+            size_bytes: 2048,
+            status: "processed",
+            text_preview: "turnover 2 crore",
+            error_message: null,
+            created_at: "2026-12-27T00:00:00Z",
+          },
+          extracted_facts: [
+            {
+              id: 101,
+              key: "annual_turnover_inr",
+              value: 20000000,
+              origin: "ocr",
+              status: "conflicting",
+              review_status: "pending",
+              evidence: "turnover 2 crore",
+              confidence: "high",
+              ambiguity_note: null,
+              document_id: "doc-1",
+              document_name: "sample.pdf",
+            },
+          ],
+          message: "Extracted 1 candidate fact.",
+        });
+      }
+      if (target.endsWith("/sessions/s5/extractions/101/review")) {
+        const body = JSON.parse(String(init?.body)) as {
+          action: string;
+          value?: unknown;
+          resolve_conflict?: boolean;
+        };
+        reviewedPayloads.push(body);
+        return mockJsonResponse({
+          extraction: {
+            id: 101,
+            key: "annual_turnover_inr",
+            value: body.value ?? 20000000,
+            origin: "ocr",
+            status: body.action === "confirm" ? "confirmed" : "proposed",
+            review_status: body.action === "confirm" ? "confirmed" : "rejected",
+            evidence: "turnover 2 crore",
+            confidence: "high",
+            ambiguity_note: null,
+            document_id: "doc-1",
+            document_name: "sample.pdf",
+          },
+          updated_facts: [],
+          message: "Reviewed.",
+        });
+      }
+      if (target.endsWith("/sessions/s5/documents/doc-1") && init?.method === "DELETE") {
+        return { ok: true, status: 204 } as Response;
+      }
+      if (target.endsWith("/sessions/s5/facts") || target.endsWith("/sessions/s5/extractions")) {
+        return mockJsonResponse([]);
+      }
+      throw new Error(`Unexpected fetch: ${target}`);
+    });
+
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /Check my readiness/i }));
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const pdfFile = new File(["%PDF-1.4 sample"], "sample.pdf", { type: "application/pdf" });
+    fireEvent.change(fileInput, { target: { files: [pdfFile] } });
+
+    await waitFor(() => expect(screen.getByText(/sample\.pdf/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Extract facts/i }));
+
+    await waitFor(() => expect(screen.getByText(/CONFLICTING/i)).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText(/Edit value for annual_turnover_inr/i), {
+      target: { value: "18000000" },
+    });
+    fireEvent.click(screen.getByLabelText(/Resolve conflict by replacing existing value/i));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm$/i }));
+
+    await waitFor(() =>
+      expect(reviewedPayloads[0]).toEqual({
+        action: "confirm",
+        value: 18000000,
+        resolve_conflict: true,
+      }),
+    );
+
+    // Inline document removal confirmation
+    fireEvent.click(screen.getByRole("button", { name: /^Remove$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Confirm remove/i }));
+    await waitFor(() => expect(screen.queryByText(/sample\.pdf/i)).not.toBeInTheDocument());
+  });
 });

@@ -150,15 +150,36 @@ class TextInputRequest(BaseModel):
 class ExtractedCandidateFact(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    id: int | None = None
     key: str
     value: Any
     origin: FactOrigin
     status: FactStatus
+    review_status: Literal["pending", "confirmed", "rejected", "unresolved"] = "pending"
     evidence: str
     confidence: Literal["high", "medium", "low"] = "medium"
     ambiguity_note: str | None = None
+    extraction_method: str | None = None
+    page_number: int | None = None
     document_id: str | None = None
     document_name: str | None = None
+    created_at: str | None = None
+
+
+class ExtractionReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["confirm", "reject", "leave_unresolved"]
+    value: Any = None
+    resolve_conflict: bool = False
+
+
+class ExtractionReviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    extraction: ExtractedCandidateFact
+    updated_facts: list[FactRecord]
+    message: str
 
 
 class UploadedDocumentResponse(BaseModel):

@@ -15,6 +15,12 @@ interface IntakeProps {
   onUploadDocument: (file: File) => Promise<void>;
   onProcessDocument: (documentId: string) => Promise<void>;
   onDeleteDocument: (documentId: string) => Promise<void>;
+  onReviewExtraction: (
+    extractionId: number,
+    action: "confirm" | "reject" | "leave_unresolved",
+    editedValue?: unknown,
+    resolveConflict?: boolean,
+  ) => Promise<void>;
   onContinueToConfirm: () => void;
   isBusy: boolean;
   error: string | null;
@@ -47,6 +53,7 @@ export function Intake({
   onUploadDocument,
   onProcessDocument,
   onDeleteDocument,
+  onReviewExtraction,
   onContinueToConfirm,
   isBusy,
   error,
@@ -57,6 +64,9 @@ export function Intake({
   const [isRecording, setIsRecording] = useState(false);
   const [speechMessage, setSpeechMessage] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [draftValues, setDraftValues] = useState<Record<number, string>>({});
+  const [confirmRemoveDocId, setConfirmRemoveDocId] = useState<string | null>(null);
+  const [resolveConflictIds, setResolveConflictIds] = useState<Record<number, boolean>>({});
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   const speechCtor = useMemo(() => {
@@ -349,14 +359,37 @@ export function Intake({
                     >
                       Extract facts
                     </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void onDeleteDocument(doc.id)}
-                      className="rounded-full border border-rose-500/35 px-3 py-1 text-rose-300 hover:bg-rose-500/10"
-                    >
-                      Remove
-                    </button>
+                    {confirmRemoveDocId === doc.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setConfirmRemoveDocId(null);
+                            void onDeleteDocument(doc.id);
+                          }}
+                          className="rounded-full border border-rose-500/60 bg-rose-500/20 px-3 py-1 text-rose-100"
+                        >
+                          Confirm remove
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRemoveDocId(null)}
+                          className="rounded-full border border-white/15 px-3 py-1 text-[#ADADAD]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setConfirmRemoveDocId(doc.id)}
+                        className="rounded-full border border-rose-500/35 px-3 py-1 text-rose-300 hover:bg-rose-500/10"
+                      >
+                        Remove
+                      </button>
+                    )}
                   </div>
                 </div>
                 {doc.error_message && (
@@ -376,33 +409,132 @@ export function Intake({
           <div className="mt-5 rounded-xl border border-[#F0A24C]/25 bg-[#1D1510]/35 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-medium text-white">
-                Extracted candidate facts ({extractedFacts.length}) — not confirmed yet
+                Review extracted candidate facts ({extractedFacts.length})
               </p>
               <button
                 type="button"
                 onClick={onContinueToConfirm}
                 className="text-xs font-medium text-[#F0A24C] hover:underline"
               >
-                Review &amp; confirm facts →
+                Continue to confirmation →
               </button>
             </div>
-            <ul className="mt-3 space-y-2 text-xs">
-              {extractedFacts.map((ef, idx) => (
-                <li key={`${ef.key}-${idx}`} className="rounded-lg border border-white/10 bg-black/30 p-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium text-white">
-                      {ef.key}: {ef.value === null ? "Ambiguous" : String(ef.value)}
-                    </span>
-                    <span className="text-[#ADADAD]">
-                      {ef.origin} · {ef.status} · {ef.confidence}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-[#ADADAD]">Evidence: “{ef.evidence}”</p>
-                  {ef.ambiguity_note && (
-                    <p className="mt-1 text-[11px] text-[#F6C98F]">{ef.ambiguity_note}</p>
-                  )}
-                </li>
-              ))}
+            <ul className="mt-3 space-y-3 text-xs">
+              {extractedFacts.map((ef, idx) => {
+                const extId = ef.id ?? null;
+                const displayDraft =
+                  extId !== null && draftValues[extId] !== undefined
+                    ? draftValues[extId]
+                    : ef.value === null || ef.value === undefined
+                      ? ""
+                      : String(ef.value);
+                const reviewLabel = (ef.review_status ?? "pending").toUpperCase();
+                const statusBadge =
+                  ef.review_status === "confirmed"
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                    : ef.review_status === "rejected"
+                      ? "border-rose-500/40 bg-rose-500/10 text-rose-300"
+                      : ef.status === "conflicting"
+                        ? "border-rose-500/50 bg-rose-500/15 text-rose-200"
+                        : "border-[#F0A24C]/40 bg-[#1D1510] text-[#F6C98F]";
+                return (
+                  <li key={`${extId ?? ef.key}-${idx}`} className="rounded-lg border border-white/10 bg-black/30 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-white">
+                        {ef.key}
+                        {ef.document_name ? ` · ${ef.document_name}` : ""}
+                      </span>
+                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase ${statusBadge}`}>
+                        {ef.status === "conflicting" ? "CONFLICTING" : reviewLabel}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-[#ADADAD]">
+                      Origin: {ef.origin} · Confidence: {ef.confidence} · Evidence: “{ef.evidence}”
+                    </p>
+                    {ef.ambiguity_note && (
+                      <p className="mt-1 text-[11px] text-[#F6C98F]">{ef.ambiguity_note}</p>
+                    )}
+                    {extId !== null && (
+                      <div className="mt-2.5 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            aria-label={`Edit value for ${ef.key}`}
+                            value={displayDraft}
+                            onChange={(e) =>
+                              setDraftValues((prev) => ({ ...prev, [extId]: e.target.value }))
+                            }
+                            placeholder="Enter value"
+                            className="w-44 rounded-lg border border-white/15 bg-[#0D0D0D] px-2.5 py-1.5 text-xs text-white focus:border-[#F0A24C]/70 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              const raw = displayDraft.trim();
+                              let parsed: unknown = raw === "" ? null : raw;
+                              if (
+                                raw !== "" &&
+                                typeof ef.value === "number" &&
+                                !Number.isNaN(Number(raw))
+                              ) {
+                                parsed = Number(raw);
+                              } else if (
+                                raw !== "" &&
+                                ef.key === "annual_turnover_inr" &&
+                                !Number.isNaN(Number(raw))
+                              ) {
+                                parsed = Number(raw);
+                              }
+                              void onReviewExtraction(
+                                extId,
+                                "confirm",
+                                parsed,
+                                Boolean(resolveConflictIds[extId]),
+                              );
+                            }}
+                            className="rounded-full border border-emerald-500/45 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/25"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void onReviewExtraction(extId, "reject")}
+                            className="rounded-full border border-rose-500/40 px-3 py-1 text-[11px] text-rose-200 hover:bg-rose-500/15"
+                          >
+                            Reject
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void onReviewExtraction(extId, "leave_unresolved")}
+                            className="rounded-full border border-white/15 px-3 py-1 text-[11px] text-[#ADADAD] hover:text-white"
+                          >
+                            Leave unresolved
+                          </button>
+                        </div>
+                        {ef.status === "conflicting" && (
+                          <label className="flex items-center gap-2 text-[11px] text-rose-200">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(resolveConflictIds[extId])}
+                              onChange={(e) =>
+                                setResolveConflictIds((prev) => ({
+                                  ...prev,
+                                  [extId]: e.target.checked,
+                                }))
+                              }
+                              className="accent-[#F0A24C]"
+                            />
+                            <span>Resolve conflict by replacing existing value</span>
+                          </label>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}

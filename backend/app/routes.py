@@ -19,6 +19,8 @@ from app.models import (
     EvaluationDiff,
     EvaluationResult,
     ExtractedCandidateFact,
+    ExtractionReviewRequest,
+    ExtractionReviewResponse,
     FactOrigin,
     FactPatchRequest,
     FactRecord,
@@ -31,6 +33,31 @@ from app.models import (
     TextInputResponse,
     UploadedDocumentResponse,
 )
+
+ALLOWED_FACT_KEYS = {
+    "annual_turnover_inr",
+    "daily_capacity_mt",
+    "daily_milk_litres",
+    "annual_milk_solids_mt",
+    "daily_meat_kg",
+    "annual_meat_mt",
+    "business_activity",
+    "is_100_percent_eou",
+    "imports_commercial_ingredients",
+    "multi_state_operation",
+    "sells_via_ecommerce",
+    "street_vendor_act_registered",
+    "is_food_business",
+}
+
+NUMERIC_FACT_KEYS = {
+    "annual_turnover_inr",
+    "daily_capacity_mt",
+    "daily_milk_litres",
+    "annual_milk_solids_mt",
+    "daily_meat_kg",
+    "annual_meat_mt",
+}
 from app.ocr import (
     ALLOWED_CONTENT_TYPES,
     DEFAULT_PREVIEW_CHARS,
@@ -86,6 +113,7 @@ def _persist_candidates_safely(
     conn: sqlite3.Connection,
     session_id: str,
     candidates: list[CandidateFact],
+    extraction_method: str | None = None,
 ) -> tuple[list[FactRecord], list[ExtractedCandidateFact]]:
     """Persist proposed facts without ever silently overwriting a confirmed fact.
 
@@ -121,7 +149,7 @@ def _persist_candidates_safely(
                 status=effective_status.value,
             )
 
-        db.record_extraction(
+        ext_id = db.record_extraction(
             conn,
             session_id=session_id,
             document_id=c.document_id,
@@ -132,12 +160,16 @@ def _persist_candidates_safely(
             evidence=c.evidence,
             confidence=c.confidence,
             ambiguity_note=c.ambiguity_note,
+            extraction_method=extraction_method,
         )
 
         proposed_records.append(
             FactRecord(key=c.key, value=c.value, origin=c.origin, status=effective_status)
         )
-        extracted_models.append(_to_extracted_model(c, effective_status))
+        model = _to_extracted_model(c, effective_status)
+        model.id = ext_id
+        model.extraction_method = extraction_method
+        extracted_models.append(model)
 
     return proposed_records, extracted_models
 
@@ -179,7 +211,10 @@ def submit_text(
 
     origin = FactOrigin.SPEECH if payload.origin == "speech" else FactOrigin.TYPED
     candidates = extract_candidate_facts(payload.text, origin=origin)
-    proposed, extracted_models = _persist_candidates_safely(conn, session_id, candidates)
+    method = "regex_speech" if origin == FactOrigin.SPEECH else "regex_typed"
+    proposed, extracted_models = _persist_candidates_safely(
+        conn, session_id, candidates, extraction_method=method
+    )
 
     new_state = SessionState.CONFIRM if proposed else SessionState.COLLECT
     db.update_session_state(conn, session_id, new_state.value)
@@ -335,7 +370,12 @@ def process_document(
             document_id=document_id,
             document_name=doc["filename"],
         )
-        _, extracted_models = _persist_candidates_safely(conn, session_id, candidates)
+        _, extracted_models = _persist_candidates_safely(
+            conn,
+            session_id,
+            candidates,
+            extraction_method="pdf_text" if kind == "pdf" else "image_ocr",
+        )
         if extracted_models:
             db.update_session_state(conn, session_id, SessionState.CONFIRM.value)
 
@@ -361,6 +401,153 @@ def get_extractions(
     return [ExtractedCandidateFact(**row) for row in db.list_extractions(conn, session_id)]
 
 
+@router.get("/sessions/{session_id}/facts", response_model=list[FactRecord])
+def get_facts(
+    session_id: str,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> list[FactRecord]:
+    if db.get_session(conn, session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    return [
+        FactRecord(
+            key=row["key"],
+            value=row["value"],
+            origin=FactOrigin(row["origin"]),
+            status=FactStatus(row["status"]),
+        )
+        for row in db.list_facts(conn, session_id)
+    ]
+
+
+@router.post(
+    "/sessions/{session_id}/extractions/{extraction_id}/review",
+    response_model=ExtractionReviewResponse,
+)
+def review_extraction(
+    session_id: str,
+    extraction_id: int,
+    payload: ExtractionReviewRequest,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> ExtractionReviewResponse:
+    if db.get_session(conn, session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+
+    ext = db.get_extraction(conn, session_id, extraction_id)
+    if ext is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Extraction candidate not found.")
+
+    fact_key = str(ext["key"])
+    if fact_key not in ALLOWED_FACT_KEYS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unsupported fact field: {fact_key}",
+        )
+
+    existing_facts = {row["key"]: row for row in db.list_facts(conn, session_id)}
+    existing = existing_facts.get(fact_key)
+
+    if payload.action == "confirm":
+        final_value = payload.value if payload.value is not None else ext["value"]
+        if fact_key in NUMERIC_FACT_KEYS and final_value is not None:
+            if not isinstance(final_value, (int, float)) or isinstance(final_value, bool) or final_value < 0:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"{fact_key} must be a non-negative number.",
+                )
+
+        if existing is not None:
+            is_conflict = existing["status"] == FactStatus.CONFLICTING.value
+            replaces_confirmed = (
+                existing["status"] == FactStatus.CONFIRMED.value and existing["value"] != final_value
+            )
+            if (is_conflict or replaces_confirmed) and not payload.resolve_conflict:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "This fact conflicts with an existing confirmed or competing value. "
+                        "Set resolve_conflict=true to replace it explicitly."
+                    ),
+                )
+
+        db.upsert_fact(
+            conn,
+            session_id=session_id,
+            key=fact_key,
+            value=final_value,
+            origin=ext["origin"],
+            status=FactStatus.CONFIRMED.value,
+        )
+        updated_ext = db.update_extraction_review(
+            conn, session_id, extraction_id, "confirmed", FactStatus.CONFIRMED.value, final_value
+        )
+        db.record_audit(
+            conn,
+            session_id,
+            "extraction_confirmed",
+            {
+                "extraction_id": extraction_id,
+                "key": fact_key,
+                "value": final_value,
+                "resolve_conflict": payload.resolve_conflict,
+            },
+        )
+        conn.commit()
+        message = f"Confirmed '{fact_key}'."
+
+    elif payload.action == "reject":
+        updated_ext = db.update_extraction_review(
+            conn, session_id, extraction_id, "rejected", ext["status"], ext["value"]
+        )
+        # Remove only if fact was NOT independently confirmed and has no other active evidence.
+        if existing is not None and existing["status"] != FactStatus.CONFIRMED.value:
+            other_active = conn.execute(
+                """
+                SELECT value_json, origin FROM extractions
+                WHERE session_id = ? AND fact_key = ? AND id != ? AND review_status != 'rejected'
+                """,
+                (session_id, fact_key, extraction_id),
+            ).fetchall()
+            if not other_active:
+                conn.execute("DELETE FROM facts WHERE session_id = ? AND key = ?", (session_id, fact_key))
+        db.record_audit(
+            conn,
+            session_id,
+            "extraction_rejected",
+            {"extraction_id": extraction_id, "key": fact_key},
+        )
+        conn.commit()
+        message = f"Rejected candidate for '{fact_key}'."
+
+    else:  # leave_unresolved
+        updated_ext = db.update_extraction_review(
+            conn, session_id, extraction_id, "unresolved", FactStatus.PROPOSED.value, ext["value"]
+        )
+        db.record_audit(
+            conn,
+            session_id,
+            "extraction_left_unresolved",
+            {"extraction_id": extraction_id, "key": fact_key},
+        )
+        conn.commit()
+        message = f"Left candidate for '{fact_key}' unresolved."
+
+    assert updated_ext is not None
+    stored_facts = [
+        FactRecord(
+            key=row["key"],
+            value=row["value"],
+            origin=FactOrigin(row["origin"]),
+            status=FactStatus(row["status"]),
+        )
+        for row in db.list_facts(conn, session_id)
+    ]
+    return ExtractionReviewResponse(
+        extraction=ExtractedCandidateFact(**updated_ext),
+        updated_facts=stored_facts,
+        message=message,
+    )
+
+
 @router.delete(
     "/sessions/{session_id}/documents/{document_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -372,7 +559,7 @@ def delete_document(
 ) -> Response:
     if db.get_session(conn, session_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
-    storage_key = db.delete_uploaded_document(conn, session_id, document_id)
+    storage_key, _ = db.delete_uploaded_document_and_reconcile(conn, session_id, document_id)
     if storage_key is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
     _remove_stored_file(storage_key)

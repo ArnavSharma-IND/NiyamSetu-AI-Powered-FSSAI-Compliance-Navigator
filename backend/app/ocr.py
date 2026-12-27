@@ -18,6 +18,44 @@ from typing import Literal
 DEFAULT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 DEFAULT_MAX_PDF_PAGES = 20
 DEFAULT_PREVIEW_CHARS = 1200
+DEFAULT_OCR_TIMEOUT_SECONDS = 15
+
+
+def get_ocr_timeout_seconds() -> int:
+    raw = os.getenv("OCR_TIMEOUT_SECONDS")
+    if raw and raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return DEFAULT_OCR_TIMEOUT_SECONDS
+
+
+def get_tesseract_capabilities() -> dict[str, object]:
+    """Report real local Tesseract availability and installed languages."""
+    available = is_tesseract_available()
+    langs: list[str] = []
+    if available:
+        import subprocess
+
+        try:
+            proc = subprocess.run(
+                ["tesseract", "--list-langs"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            langs = [
+                line.strip()
+                for line in proc.stdout.splitlines()
+                if line.strip() and not line.lower().startswith("list of")
+            ]
+        except Exception:
+            langs = []
+    return {
+        "tesseract_available": available,
+        "languages": langs,
+        "supports_eng": "eng" in langs,
+        "supports_hin": "hin" in langs,
+    }
 
 ALLOWED_CONTENT_TYPES = {
     "application/pdf",
@@ -103,21 +141,7 @@ def _extract_pdf_text(path: Path) -> ExtractionResult:
                 chunks.append(page_text.strip())
         combined = "\n\n".join(chunks).strip()
         if not combined:
-            if not is_tesseract_available():
-                return ExtractionResult(
-                    status="ocr_unavailable",
-                    text="",
-                    error_message=(
-                        "PDF contains no embedded text (likely scanned). "
-                        "Local OCR (Tesseract) is not installed in this environment; "
-                        "please enter the details manually."
-                    ),
-                )
-            return ExtractionResult(
-                status="empty",
-                text="",
-                error_message="PDF contains no extractable text.",
-            )
+            return _extract_scanned_pdf_ocr(doc, page_count)
         return ExtractionResult(status="processed", text=combined)
     except Exception:
         return ExtractionResult(
@@ -128,6 +152,59 @@ def _extract_pdf_text(path: Path) -> ExtractionResult:
     finally:
         if doc is not None:
             doc.close()
+
+
+def _extract_scanned_pdf_ocr(doc: object, page_count: int) -> ExtractionResult:
+    """Safely fall back to local Tesseract OCR for scanned PDFs when available."""
+    caps = get_tesseract_capabilities()
+    if not caps["tesseract_available"]:
+        return ExtractionResult(
+            status="ocr_unavailable",
+            text="",
+            error_message=(
+                "PDF contains no embedded text (likely scanned). "
+                "Local OCR (Tesseract) is not installed in this environment; "
+                "please enter the details manually."
+            ),
+        )
+    try:
+        import pytesseract
+    except ImportError:
+        return ExtractionResult(
+            status="ocr_unavailable",
+            text="",
+            error_message=(
+                "PDF contains no embedded text and pytesseract is not installed; "
+                "please enter the details manually."
+            ),
+        )
+
+    lang = "eng+hin" if (caps["supports_eng"] and caps["supports_hin"]) else ("eng" if caps["supports_eng"] else "eng")
+    timeout = get_ocr_timeout_seconds()
+    ocr_chunks: list[str] = []
+    try:
+        for idx in range(min(page_count, DEFAULT_MAX_PDF_PAGES)):
+            page = doc[idx]  # type: ignore[index]
+            bitmap = page.render(scale=2.0)
+            pil_img = bitmap.to_pil()
+            page_text = pytesseract.image_to_string(pil_img, lang=lang, timeout=timeout).strip()
+            if page_text:
+                ocr_chunks.append(f"[Page {idx + 1}]\n{page_text}")
+    except Exception:
+        return ExtractionResult(
+            status="failed",
+            text="",
+            error_message="Scanned PDF OCR failed or timed out.",
+        )
+
+    combined = "\n\n".join(ocr_chunks).strip()
+    if not combined:
+        return ExtractionResult(
+            status="empty",
+            text="",
+            error_message="Scanned PDF OCR completed but found no readable text.",
+        )
+    return ExtractionResult(status="processed", text=combined)
 
 
 def _extract_image_ocr(path: Path) -> ExtractionResult:

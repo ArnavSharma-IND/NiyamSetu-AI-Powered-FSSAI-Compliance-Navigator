@@ -129,9 +129,13 @@ def init_db(conn: sqlite3.Connection) -> None:
             value_json TEXT NOT NULL,
             origin TEXT NOT NULL,
             status TEXT NOT NULL,
+            review_status TEXT NOT NULL DEFAULT 'pending',
             evidence TEXT NOT NULL,
             confidence TEXT NOT NULL,
             ambiguity_note TEXT,
+            extraction_method TEXT,
+            page_number INTEGER,
+            reviewed_at TEXT,
             created_at TEXT NOT NULL,
             FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
             FOREIGN KEY (document_id) REFERENCES uploaded_documents(id) ON DELETE CASCADE
@@ -139,6 +143,19 @@ def init_db(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_extractions_session_id ON extractions(session_id);
         """
     )
+    # Safe idempotent migration for pre-4.1 SQLite files.
+    existing_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(extractions)").fetchall()
+    }
+    migrations = {
+        "review_status": "TEXT NOT NULL DEFAULT 'pending'",
+        "extraction_method": "TEXT",
+        "page_number": "INTEGER",
+        "reviewed_at": "TEXT",
+    }
+    for col, col_def in migrations.items():
+        if col not in existing_cols:
+            conn.execute(f"ALTER TABLE extractions ADD COLUMN {col} {col_def}")
     conn.commit()
 
 
@@ -437,6 +454,122 @@ def delete_uploaded_document(conn: sqlite3.Connection, session_id: str, doc_id: 
     return storage_key
 
 
+def delete_uploaded_document_and_reconcile(
+    conn: sqlite3.Connection,
+    session_id: str,
+    doc_id: str,
+) -> tuple[str | None, list[str]]:
+    """Atomically delete an uploaded document and reconcile dependent facts.
+
+    - Confirmed facts are NEVER silently deleted; audit records source removal.
+    - Proposed/conflicting facts sourced exclusively from this document are removed.
+    - Multi-source facts recalculate remaining non-rejected evidence without auto-confirming.
+    """
+    row = get_uploaded_document(conn, session_id, doc_id)
+    if not row:
+        return None, []
+
+    storage_key = str(row["storage_key"])
+    reconciled_keys: list[str] = []
+
+    with conn:
+        affected_rows = conn.execute(
+            "SELECT DISTINCT fact_key FROM extractions WHERE session_id = ? AND document_id = ?",
+            (session_id, doc_id),
+        ).fetchall()
+        affected_keys = [r["fact_key"] for r in affected_rows]
+
+        conn.execute(
+            "DELETE FROM uploaded_documents WHERE session_id = ? AND id = ?",
+            (session_id, doc_id),
+        )
+
+        for key in affected_keys:
+            existing_fact = conn.execute(
+                "SELECT value_json, origin, status FROM facts WHERE session_id = ? AND key = ?",
+                (session_id, key),
+            ).fetchone()
+            if existing_fact is None:
+                continue
+
+            if existing_fact["status"] == "confirmed":
+                record_audit(
+                    conn,
+                    session_id,
+                    "fact_provenance_updated",
+                    {"key": key, "removed_document_id": doc_id, "preserved_status": "confirmed"},
+                )
+                reconciled_keys.append(key)
+                continue
+
+            remaining = conn.execute(
+                """
+                SELECT value_json, origin
+                FROM extractions
+                WHERE session_id = ? AND fact_key = ? AND review_status != 'rejected'
+                ORDER BY id ASC
+                """,
+                (session_id, key),
+            ).fetchall()
+
+            non_null_remaining = [
+                (r["value_json"], r["origin"])
+                for r in remaining
+                if json.loads(r["value_json"]) is not None
+            ]
+            if not non_null_remaining:
+                conn.execute(
+                    "DELETE FROM facts WHERE session_id = ? AND key = ?",
+                    (session_id, key),
+                )
+                record_audit(
+                    conn,
+                    session_id,
+                    "fact_removed_with_document",
+                    {"key": key, "removed_document_id": doc_id},
+                )
+            else:
+                distinct_vals = {v for v, _ in non_null_remaining}
+                if len(distinct_vals) == 1:
+                    next_val_json, next_origin = non_null_remaining[-1]
+                    # Never auto-confirm; keep proposed.
+                    conn.execute(
+                        """
+                        UPDATE facts
+                        SET value_json = ?, origin = ?, status = 'proposed', updated_at = ?
+                        WHERE session_id = ? AND key = ?
+                        """,
+                        (next_val_json, next_origin, utc_now_iso(), session_id, key),
+                    )
+                    record_audit(
+                        conn,
+                        session_id,
+                        "fact_reconciled",
+                        {"key": key, "removed_document_id": doc_id, "new_status": "proposed"},
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE facts SET status = 'conflicting', updated_at = ? WHERE session_id = ? AND key = ?",
+                        (utc_now_iso(), session_id, key),
+                    )
+                    record_audit(
+                        conn,
+                        session_id,
+                        "fact_reconciled",
+                        {"key": key, "removed_document_id": doc_id, "new_status": "conflicting"},
+                    )
+            reconciled_keys.append(key)
+
+        record_audit(
+            conn,
+            session_id,
+            "document_deleted",
+            {"document_id": doc_id, "reconciled_keys": reconciled_keys},
+        )
+
+    return storage_key, reconciled_keys
+
+
 def record_extraction(
     conn: sqlite3.Connection,
     session_id: str,
@@ -448,13 +581,16 @@ def record_extraction(
     evidence: str,
     confidence: str,
     ambiguity_note: str | None,
-) -> None:
+    extraction_method: str | None = None,
+    page_number: int | None = None,
+) -> int:
     now = utc_now_iso()
-    conn.execute(
+    cursor = conn.execute(
         """
         INSERT INTO extractions
-            (session_id, document_id, fact_key, value_json, origin, status, evidence, confidence, ambiguity_note, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (session_id, document_id, fact_key, value_json, origin, status, review_status,
+             evidence, confidence, ambiguity_note, extraction_method, page_number, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
         """,
         (
             session_id,
@@ -466,10 +602,72 @@ def record_extraction(
             evidence,
             confidence,
             ambiguity_note,
+            extraction_method,
+            page_number,
             now,
         ),
     )
     conn.commit()
+    return int(cursor.lastrowid)
+
+
+def get_extraction(
+    conn: sqlite3.Connection,
+    session_id: str,
+    extraction_id: int,
+) -> dict[str, Any] | None:
+    row = conn.execute(
+        """
+        SELECT e.*, d.filename AS document_name
+        FROM extractions e
+        LEFT JOIN uploaded_documents d ON d.id = e.document_id
+        WHERE e.session_id = ? AND e.id = ?
+        """,
+        (session_id, extraction_id),
+    ).fetchone()
+    if not row:
+        return None
+    return _row_to_extraction(row)
+
+
+def update_extraction_review(
+    conn: sqlite3.Connection,
+    session_id: str,
+    extraction_id: int,
+    review_status: str,
+    status: str,
+    value: Any,
+) -> dict[str, Any] | None:
+    now = utc_now_iso()
+    conn.execute(
+        """
+        UPDATE extractions
+        SET review_status = ?, status = ?, value_json = ?, reviewed_at = ?
+        WHERE session_id = ? AND id = ?
+        """,
+        (review_status, status, json.dumps(value), now, session_id, extraction_id),
+    )
+    conn.commit()
+    return get_extraction(conn, session_id, extraction_id)
+
+
+def _row_to_extraction(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "key": row["fact_key"],
+        "value": json.loads(row["value_json"]),
+        "origin": row["origin"],
+        "status": row["status"],
+        "review_status": row["review_status"],
+        "evidence": row["evidence"],
+        "confidence": row["confidence"],
+        "ambiguity_note": row["ambiguity_note"],
+        "extraction_method": row["extraction_method"],
+        "page_number": row["page_number"],
+        "document_id": row["document_id"],
+        "document_name": row["document_name"],
+        "created_at": row["created_at"],
+    }
 
 
 def list_extractions(conn: sqlite3.Connection, session_id: str) -> list[dict[str, Any]]:
@@ -483,17 +681,4 @@ def list_extractions(conn: sqlite3.Connection, session_id: str) -> list[dict[str
         """,
         (session_id,),
     ).fetchall()
-    return [
-        {
-            "key": row["fact_key"],
-            "value": json.loads(row["value_json"]),
-            "origin": row["origin"],
-            "status": row["status"],
-            "evidence": row["evidence"],
-            "confidence": row["confidence"],
-            "ambiguity_note": row["ambiguity_note"],
-            "document_id": row["document_id"],
-            "document_name": row["document_name"],
-        }
-        for row in rows
-    ]
+    return [_row_to_extraction(row) for row in rows]

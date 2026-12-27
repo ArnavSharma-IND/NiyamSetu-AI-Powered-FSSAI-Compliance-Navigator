@@ -68,16 +68,35 @@ export interface FactUpdateItem {
   status?: FactStatus;
 }
 
+export type ExtractionReviewStatus = "pending" | "confirmed" | "rejected" | "unresolved";
+
 export interface ExtractedCandidateFact {
+  id?: number | null;
   key: string;
   value: unknown;
   origin: FactOrigin;
   status: FactStatus;
+  review_status?: ExtractionReviewStatus;
   evidence: string;
   confidence: "high" | "medium" | "low";
   ambiguity_note: string | null;
+  extraction_method?: string | null;
+  page_number?: number | null;
   document_id: string | null;
   document_name: string | null;
+  created_at?: string | null;
+}
+
+export interface ExtractionReviewRequest {
+  action: "confirm" | "reject" | "leave_unresolved";
+  value?: unknown;
+  resolve_conflict?: boolean;
+}
+
+export interface ExtractionReviewResponse {
+  extraction: ExtractedCandidateFact;
+  updated_facts: FactRecord[];
+  message: string;
 }
 
 export interface UploadedDocumentResponse {
@@ -260,6 +279,28 @@ export async function deleteDocument(sessionId: string, documentId: string): Pro
   if (!res.ok) {
     throw new ApiError(res.status, `Failed to delete document (HTTP ${res.status})`);
   }
+}
+
+export function listFacts(sessionId: string): Promise<FactRecord[]> {
+  return requestJson<FactRecord[]>(`/sessions/${encodeURIComponent(sessionId)}/facts`);
+}
+
+export function listExtractions(sessionId: string): Promise<ExtractedCandidateFact[]> {
+  return requestJson<ExtractedCandidateFact[]>(`/sessions/${encodeURIComponent(sessionId)}/extractions`);
+}
+
+export function reviewExtraction(
+  sessionId: string,
+  extractionId: number,
+  payload: ExtractionReviewRequest,
+): Promise<ExtractionReviewResponse> {
+  return requestJson<ExtractionReviewResponse>(
+    `/sessions/${encodeURIComponent(sessionId)}/extractions/${encodeURIComponent(String(extractionId))}/review`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export function patchFacts(sessionId: string, facts: FactUpdateItem[]): Promise<FactRecord[]> {
