@@ -154,10 +154,24 @@ def _extract_pdf_text(path: Path) -> ExtractionResult:
             doc.close()
 
 
+NON_RECOGNITION_TESSDATA = {"osd"}
+
+
 def select_ocr_language(caps: dict[str, object]) -> str | None:
-    """Choose only actually installed Tesseract language packs; never assume 'eng'."""
-    langs = caps.get("languages")
-    if not isinstance(langs, list) or not langs:
+    """Choose only actually installed Tesseract text-recognition language packs.
+
+    Excludes non-recognition packs such as 'osd' (orientation & script detection).
+    Never assumes 'eng' or any other language is installed.
+    """
+    raw_langs = caps.get("languages")
+    if not isinstance(raw_langs, list) or not raw_langs:
+        return None
+    langs = [
+        str(lang).strip()
+        for lang in raw_langs
+        if str(lang).strip() and str(lang).strip().lower() not in NON_RECOGNITION_TESSDATA
+    ]
+    if not langs:
         return None
     if "eng" in langs and "hin" in langs:
         return "eng+hin"
@@ -165,7 +179,7 @@ def select_ocr_language(caps: dict[str, object]) -> str | None:
         return "eng"
     if "hin" in langs:
         return "hin"
-    return str(langs[0])
+    return langs[0]
 
 
 def _extract_scanned_pdf_ocr(doc: object, page_count: int) -> ExtractionResult:

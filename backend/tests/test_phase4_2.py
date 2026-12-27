@@ -135,6 +135,10 @@ def test_select_ocr_language_never_assumes_uninstalled_packs() -> None:
     assert select_ocr_language({"languages": ["eng", "hin"]}) == "eng+hin"
     assert select_ocr_language({"languages": ["eng"]}) == "eng"
     assert select_ocr_language({"languages": ["hin"]}) == "hin"
-    assert select_ocr_language({"languages": ["osd"]}) == "osd"
+    assert select_ocr_language({"languages": ["mar"]}) == "mar"
+    assert select_ocr_language({"languages": ["osd"]}) is None
+    assert select_ocr_language({"languages": ["osd", "mar"]}) == "mar"
+    assert select_ocr_language({"languages": ["osd", "hin"]}) == "hin"
+    assert select_ocr_language({"languages": ["osd", "eng"]}) == "eng"
     assert select_ocr_language({"languages": []}) is None
     assert select_ocr_language({}) is None
