@@ -1,84 +1,251 @@
 import { useEffect, useState } from "react";
+import {
+  createSession,
+  deleteSession,
+  evaluateSession,
+  EvaluationResult,
+  FactRecord,
+  FactUpdateItem,
+  fetchHealth,
+  patchFacts,
+  submitText,
+  SupportedLanguage,
+} from "./api/client";
+import { BridgeMark } from "./components/BridgeMark";
+import { AppStep, ProgressBar } from "./components/ProgressBar";
+import { Checklist } from "./pages/Checklist";
+import { Confirm } from "./pages/Confirm";
+import { Intake } from "./pages/Intake";
+import { Landing } from "./pages/Landing";
+import { Result } from "./pages/Result";
 
-interface HealthResponse {
-  status: string;
-  service: string;
-  version: string;
-}
-
-type HealthState =
-  | { kind: "loading" }
-  | { kind: "ok"; data: HealthResponse }
-  | { kind: "error"; message: string };
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "http://localhost:8000";
+type View = "landing" | AppStep;
 
 export default function App() {
-  const [health, setHealth] = useState<HealthState>({ kind: "loading" });
+  const [view, setView] = useState<View>("landing");
+  const [apiHealthy, setApiHealthy] = useState<boolean | null>(null);
+  const [language, setLanguage] = useState<SupportedLanguage>("en");
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [initialIntakeText, setInitialIntakeText] = useState<string>("");
+  const [facts, setFacts] = useState<FactRecord[]>([]);
+  const [result, setResult] = useState<EvaluationResult | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
-
-    async function checkHealth() {
-      try {
-        const res = await fetch(`${API_BASE_URL}/health`, {
-          signal: controller.signal,
-        });
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        const data = (await res.json()) as HealthResponse;
-        setHealth({ kind: "ok", data });
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        const message = err instanceof Error ? err.message : "Unable to reach API";
-        setHealth({ kind: "error", message });
-      }
-    }
-
-    void checkHealth();
+    fetchHealth(controller.signal)
+      .then((h) => setApiHealthy(h.status === "ok"))
+      .catch(() => {
+        if (!controller.signal.aborted) setApiHealthy(false);
+      });
     return () => controller.abort();
   }, []);
 
-  return (
-    <main className="min-h-screen bg-neutral-950 text-neutral-100 flex items-center justify-center p-6">
-      <section className="w-full max-w-md rounded-xl border border-neutral-800 bg-neutral-900 p-6 shadow-lg">
-        <p className="text-xs uppercase tracking-widest text-amber-400">
-          NiyamSetu &middot; Phase 1 Foundation
+  async function ensureSession(selectedLang: SupportedLanguage): Promise<string> {
+    if (sessionId) return sessionId;
+    const created = await createSession(selectedLang);
+    setSessionId(created.id);
+    return created.id;
+  }
+
+  async function handleStartIntake(initialDescription?: string) {
+    setError(null);
+    if (initialDescription) {
+      setInitialIntakeText(initialDescription);
+    }
+    setView("intake");
+  }
+
+  async function handleIntakeSubmit(text: string) {
+    setIsBusy(true);
+    setError(null);
+    try {
+      const sid = await ensureSession(language);
+      const res = await submitText(sid, text);
+      setFacts(res.proposed_facts);
+      setView("confirm");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to reach the NiyamSetu API.");
+      setApiHealthy(false);
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleConfirmAndEvaluate(updates: FactUpdateItem[]) {
+    setIsBusy(true);
+    setError(null);
+    try {
+      const sid = await ensureSession(language);
+      const updated = await patchFacts(sid, updates);
+      setFacts(updated);
+      const evalRes = await evaluateSession(sid);
+      setResult(evalRes);
+      setView("result");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Evaluation failed. Please try again.");
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    setIsBusy(true);
+    setError(null);
+    try {
+      if (sessionId) {
+        await deleteSession(sessionId);
+      }
+      setSessionId(null);
+      setFacts([]);
+      setResult(null);
+      setInitialIntakeText("");
+      setShowDeleteModal(false);
+      setView("landing");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to delete session.");
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  const deleteModal = showDeleteModal && (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="delete-dialog-title"
+    >
+      <div className="ns-card w-full max-w-md rounded-2xl p-6">
+        <h2 id="delete-dialog-title" className="text-lg font-medium text-white">
+          Delete this session?
+        </h2>
+        <p className="mt-2 text-sm text-[#ADADAD]">
+          This permanently erases your entered facts, evaluations, and audit history from the local session store.
         </p>
-        <h1 className="mt-2 text-2xl font-semibold text-white">
-          API Health Status
-        </h1>
-        <p className="mt-1 text-sm text-neutral-400">
-          Readiness guidance only, not an approval. Nothing is submitted to any government portal.
-        </p>
-
-        <div className="mt-6 rounded-lg border border-neutral-800 bg-neutral-950 p-4" role="status" aria-live="polite">
-          {health.kind === "loading" && (
-            <p className="text-sm text-neutral-300">Checking backend health…</p>
-          )}
-
-          {health.kind === "ok" && (
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-emerald-400">
-                Backend healthy ({health.data.status})
-              </p>
-              <p className="text-xs text-neutral-400">
-                Service: {health.data.service} &middot; Version: {health.data.version}
-              </p>
-            </div>
-          )}
-
-          {health.kind === "error" && (
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-rose-400">
-                Backend unavailable
-              </p>
-              <p className="text-xs text-neutral-400">{health.message}</p>
-            </div>
-          )}
+        <div className="mt-6 flex justify-end gap-3">
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => setShowDeleteModal(false)}
+            className="rounded-full border border-white/15 px-4 py-2 text-sm text-[#ADADAD] hover:text-white"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => void handleConfirmDelete()}
+            className="rounded-full border border-rose-500/50 bg-rose-500/20 px-4 py-2 text-sm font-medium text-rose-200 hover:bg-rose-500/30"
+          >
+            {isBusy ? "Deleting…" : "Yes, delete"}
+          </button>
         </div>
-      </section>
-    </main>
+      </div>
+    </div>
+  );
+
+  if (view === "landing") {
+    return (
+      <>
+        <Landing
+          onStartIntake={(desc) => void handleStartIntake(desc)}
+          apiHealthy={apiHealthy}
+          hasActiveSession={sessionId !== null}
+          onDeleteRequest={() => setShowDeleteModal(true)}
+          isBusy={isBusy}
+        />
+        {deleteModal}
+      </>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0D0D0D] text-white">
+      <header className="border-b border-white/10 bg-[#0D0D0D]/95">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-8">
+          <button
+            type="button"
+            onClick={() => setView("landing")}
+            className="flex items-center gap-2.5 text-white"
+          >
+            <BridgeMark className="h-7 w-7" />
+            <span className="text-base font-medium tracking-tight">niyamsetu</span>
+          </button>
+          <p className="text-xs text-[#ADADAD]">
+            Readiness guidance only, not an approval.
+          </p>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-4xl space-y-6 px-5 py-8 sm:px-8">
+        {apiHealthy === false && (
+          <div
+            className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-sm text-rose-200"
+            role="alert"
+          >
+            The NiyamSetu backend API appears offline. Start FastAPI on localhost:8000 and retry.
+          </div>
+        )}
+
+        <ProgressBar
+          current={view}
+          onNavigate={(step) => {
+            setError(null);
+            setView(step);
+          }}
+          hasFacts={facts.length > 0 || sessionId !== null}
+          hasResult={result !== null}
+        />
+
+        {view === "intake" && (
+          <Intake
+            initialText={initialIntakeText}
+            language={language}
+            onLanguageChange={setLanguage}
+            onSubmitDescription={handleIntakeSubmit}
+            isBusy={isBusy}
+            error={error}
+          />
+        )}
+
+        {view === "confirm" && (
+          <Confirm
+            facts={facts}
+            onConfirmAndEvaluate={handleConfirmAndEvaluate}
+            onBackToIntake={() => {
+              setError(null);
+              setView("intake");
+            }}
+            isBusy={isBusy}
+            error={error}
+          />
+        )}
+
+        {view === "result" && result && (
+          <Result
+            result={result}
+            onEditFacts={() => {
+              setError(null);
+              setView("confirm");
+            }}
+            onViewChecklist={() => setView("checklist")}
+          />
+        )}
+
+        {view === "checklist" && result && (
+          <Checklist
+            requirements={result.requirements}
+            onBackToResult={() => setView("result")}
+            onEditFacts={() => setView("confirm")}
+            onDeleteRequest={() => setShowDeleteModal(true)}
+          />
+        )}
+      </main>
+
+      {deleteModal}
+    </div>
   );
 }
