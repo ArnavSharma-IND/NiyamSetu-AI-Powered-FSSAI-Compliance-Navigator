@@ -154,6 +154,20 @@ def _extract_pdf_text(path: Path) -> ExtractionResult:
             doc.close()
 
 
+def select_ocr_language(caps: dict[str, object]) -> str | None:
+    """Choose only actually installed Tesseract language packs; never assume 'eng'."""
+    langs = caps.get("languages")
+    if not isinstance(langs, list) or not langs:
+        return None
+    if "eng" in langs and "hin" in langs:
+        return "eng+hin"
+    if "eng" in langs:
+        return "eng"
+    if "hin" in langs:
+        return "hin"
+    return str(langs[0])
+
+
 def _extract_scanned_pdf_ocr(doc: object, page_count: int) -> ExtractionResult:
     """Safely fall back to local Tesseract OCR for scanned PDFs when available."""
     caps = get_tesseract_capabilities()
@@ -165,6 +179,16 @@ def _extract_scanned_pdf_ocr(doc: object, page_count: int) -> ExtractionResult:
                 "PDF contains no embedded text (likely scanned). "
                 "Local OCR (Tesseract) is not installed in this environment; "
                 "please enter the details manually."
+            ),
+        )
+    lang = select_ocr_language(caps)
+    if lang is None:
+        return ExtractionResult(
+            status="ocr_unavailable",
+            text="",
+            error_message=(
+                "Tesseract is installed, but no language data packs are available. "
+                "Please install language data (e.g. eng/hin) or enter details manually."
             ),
         )
     try:
@@ -179,7 +203,6 @@ def _extract_scanned_pdf_ocr(doc: object, page_count: int) -> ExtractionResult:
             ),
         )
 
-    lang = "eng+hin" if (caps["supports_eng"] and caps["supports_hin"]) else ("eng" if caps["supports_eng"] else "eng")
     timeout = get_ocr_timeout_seconds()
     ocr_chunks: list[str] = []
     try:
@@ -231,12 +254,23 @@ def _extract_image_ocr(path: Path) -> ExtractionResult:
             ),
         )
 
+    lang = select_ocr_language(get_tesseract_capabilities())
+    if lang is None:
+        return ExtractionResult(
+            status="ocr_unavailable",
+            text="",
+            error_message=(
+                "Tesseract is installed, but no language data packs are available. "
+                "Please install language data (e.g. eng/hin) or enter details manually."
+            ),
+        )
+
     try:
         import pytesseract
         from PIL import Image
 
         with Image.open(path) as img:
-            text = pytesseract.image_to_string(img, lang="eng+hin", timeout=20).strip()
+            text = pytesseract.image_to_string(img, lang=lang, timeout=get_ocr_timeout_seconds()).strip()
         if not text:
             return ExtractionResult(
                 status="empty",

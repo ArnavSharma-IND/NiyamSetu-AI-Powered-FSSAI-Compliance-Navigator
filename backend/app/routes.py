@@ -161,6 +161,7 @@ def _persist_candidates_safely(
             confidence=c.confidence,
             ambiguity_note=c.ambiguity_note,
             extraction_method=extraction_method,
+            document_name=c.document_name,
         )
 
         proposed_records.append(
@@ -391,6 +392,16 @@ def process_document(
     )
 
 
+@router.get("/sessions/{session_id}/provenance")
+def get_provenance(
+    session_id: str,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> list[dict[str, Any]]:
+    if db.get_session(conn, session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    return db.list_fact_provenance(conn, session_id)
+
+
 @router.get("/sessions/{session_id}/extractions", response_model=list[ExtractedCandidateFact])
 def get_extractions(
     session_id: str,
@@ -468,70 +479,27 @@ def review_extraction(
                         "Set resolve_conflict=true to replace it explicitly."
                     ),
                 )
-
-        db.upsert_fact(
-            conn,
-            session_id=session_id,
-            key=fact_key,
-            value=final_value,
-            origin=ext["origin"],
-            status=FactStatus.CONFIRMED.value,
-        )
-        updated_ext = db.update_extraction_review(
-            conn, session_id, extraction_id, "confirmed", FactStatus.CONFIRMED.value, final_value
-        )
-        db.record_audit(
-            conn,
-            session_id,
-            "extraction_confirmed",
-            {
-                "extraction_id": extraction_id,
-                "key": fact_key,
-                "value": final_value,
-                "resolve_conflict": payload.resolve_conflict,
-            },
-        )
-        conn.commit()
         message = f"Confirmed '{fact_key}'."
-
     elif payload.action == "reject":
-        updated_ext = db.update_extraction_review(
-            conn, session_id, extraction_id, "rejected", ext["status"], ext["value"]
-        )
-        # Remove only if fact was NOT independently confirmed and has no other active evidence.
-        if existing is not None and existing["status"] != FactStatus.CONFIRMED.value:
-            other_active = conn.execute(
-                """
-                SELECT value_json, origin FROM extractions
-                WHERE session_id = ? AND fact_key = ? AND id != ? AND review_status != 'rejected'
-                """,
-                (session_id, fact_key, extraction_id),
-            ).fetchall()
-            if not other_active:
-                conn.execute("DELETE FROM facts WHERE session_id = ? AND key = ?", (session_id, fact_key))
-        db.record_audit(
-            conn,
-            session_id,
-            "extraction_rejected",
-            {"extraction_id": extraction_id, "key": fact_key},
-        )
-        conn.commit()
+        final_value = ext["value"]
         message = f"Rejected candidate for '{fact_key}'."
-
-    else:  # leave_unresolved
-        updated_ext = db.update_extraction_review(
-            conn, session_id, extraction_id, "unresolved", FactStatus.PROPOSED.value, ext["value"]
-        )
-        db.record_audit(
-            conn,
-            session_id,
-            "extraction_left_unresolved",
-            {"extraction_id": extraction_id, "key": fact_key},
-        )
-        conn.commit()
+    else:
+        final_value = ext["value"]
         message = f"Left candidate for '{fact_key}' unresolved."
 
-    assert updated_ext is not None
+    updated_ext = db.review_extraction_atomic(
+        conn=conn,
+        session_id=session_id,
+        extraction_id=extraction_id,
+        fact_key=fact_key,
+        origin=ext["origin"],
+        action=payload.action,
+        final_value=final_value,
+        existing_status=existing["status"] if existing is not None else None,
+        resolve_conflict=payload.resolve_conflict,
+        current_ext_status=ext["status"],
+        current_ext_value=ext["value"],
+    )
     stored_facts = [
         FactRecord(
             key=row["key"],

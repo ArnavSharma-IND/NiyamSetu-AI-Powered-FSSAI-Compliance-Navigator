@@ -141,6 +141,24 @@ def init_db(conn: sqlite3.Connection) -> None:
             FOREIGN KEY (document_id) REFERENCES uploaded_documents(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_extractions_session_id ON extractions(session_id);
+
+        CREATE TABLE IF NOT EXISTS fact_provenance (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            fact_key TEXT NOT NULL,
+            document_id TEXT,
+            document_name TEXT,
+            origin TEXT NOT NULL,
+            value_json TEXT NOT NULL,
+            evidence TEXT NOT NULL,
+            extraction_method TEXT,
+            page_number INTEGER,
+            provenance_status TEXT NOT NULL DEFAULT 'active',
+            recorded_at TEXT NOT NULL,
+            invalidated_at TEXT,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_fact_provenance_session_id ON fact_provenance(session_id);
         """
     )
     # Safe idempotent migration for pre-4.1 SQLite files.
@@ -483,6 +501,14 @@ def delete_uploaded_document_and_reconcile(
             "DELETE FROM uploaded_documents WHERE session_id = ? AND id = ?",
             (session_id, doc_id),
         )
+        conn.execute(
+            """
+            UPDATE fact_provenance
+            SET provenance_status = 'historical_source_deleted', invalidated_at = ?
+            WHERE session_id = ? AND document_id = ? AND provenance_status = 'active'
+            """,
+            (utc_now_iso(), session_id, doc_id),
+        )
 
         for key in affected_keys:
             existing_fact = conn.execute(
@@ -583,32 +609,178 @@ def record_extraction(
     ambiguity_note: str | None,
     extraction_method: str | None = None,
     page_number: int | None = None,
+    document_name: str | None = None,
 ) -> int:
     now = utc_now_iso()
-    cursor = conn.execute(
-        """
-        INSERT INTO extractions
-            (session_id, document_id, fact_key, value_json, origin, status, review_status,
-             evidence, confidence, ambiguity_note, extraction_method, page_number, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            session_id,
-            document_id,
-            fact_key,
-            json.dumps(value),
-            origin,
-            status,
-            evidence,
-            confidence,
-            ambiguity_note,
-            extraction_method,
-            page_number,
-            now,
-        ),
-    )
-    conn.commit()
+    with conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO extractions
+                (session_id, document_id, fact_key, value_json, origin, status, review_status,
+                 evidence, confidence, ambiguity_note, extraction_method, page_number, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                session_id,
+                document_id,
+                fact_key,
+                json.dumps(value),
+                origin,
+                status,
+                evidence,
+                confidence,
+                ambiguity_note,
+                extraction_method,
+                page_number,
+                now,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO fact_provenance
+                (session_id, fact_key, document_id, document_name, origin, value_json,
+                 evidence, extraction_method, page_number, provenance_status, recorded_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
+            """,
+            (
+                session_id,
+                fact_key,
+                document_id,
+                document_name,
+                origin,
+                json.dumps(value),
+                evidence,
+                extraction_method,
+                page_number,
+                now,
+            ),
+        )
     return int(cursor.lastrowid)
+
+
+def list_fact_provenance(conn: sqlite3.Connection, session_id: str) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT id, session_id, fact_key, document_id, document_name, origin, value_json,
+               evidence, extraction_method, page_number, provenance_status, recorded_at, invalidated_at
+        FROM fact_provenance
+        WHERE session_id = ?
+        ORDER BY id ASC
+        """,
+        (session_id,),
+    ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "fact_key": row["fact_key"],
+            "document_id": row["document_id"],
+            "document_name": row["document_name"],
+            "origin": row["origin"],
+            "value": json.loads(row["value_json"]),
+            "evidence": row["evidence"],
+            "extraction_method": row["extraction_method"],
+            "page_number": row["page_number"],
+            "provenance_status": row["provenance_status"],
+            "recorded_at": row["recorded_at"],
+            "invalidated_at": row["invalidated_at"],
+        }
+        for row in rows
+    ]
+
+
+def review_extraction_atomic(
+    conn: sqlite3.Connection,
+    session_id: str,
+    extraction_id: int,
+    fact_key: str,
+    origin: str,
+    action: str,
+    final_value: Any,
+    existing_status: str | None,
+    resolve_conflict: bool,
+    current_ext_status: str,
+    current_ext_value: Any,
+) -> dict[str, Any]:
+    """Atomically apply fact update, extraction review update, and audit event in ONE transaction."""
+    now = utc_now_iso()
+    value_json = json.dumps(final_value)
+    with conn:
+        if action == "confirm":
+            conn.execute(
+                """
+                INSERT INTO facts (session_id, key, value_json, origin, status, updated_at)
+                VALUES (?, ?, ?, ?, 'confirmed', ?)
+                ON CONFLICT(session_id, key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    origin = excluded.origin,
+                    status = 'confirmed',
+                    updated_at = excluded.updated_at
+                """,
+                (session_id, fact_key, value_json, origin, now),
+            )
+            conn.execute(
+                """
+                UPDATE extractions
+                SET review_status = 'confirmed', status = 'confirmed', value_json = ?, reviewed_at = ?
+                WHERE session_id = ? AND id = ?
+                """,
+                (value_json, now, session_id, extraction_id),
+            )
+            record_audit(
+                conn,
+                session_id,
+                "extraction_confirmed",
+                {
+                    "extraction_id": extraction_id,
+                    "key": fact_key,
+                    "value": final_value,
+                    "resolve_conflict": resolve_conflict,
+                },
+            )
+        elif action == "reject":
+            conn.execute(
+                """
+                UPDATE extractions
+                SET review_status = 'rejected', status = ?, value_json = ?, reviewed_at = ?
+                WHERE session_id = ? AND id = ?
+                """,
+                (current_ext_status, json.dumps(current_ext_value), now, session_id, extraction_id),
+            )
+            if existing_status is not None and existing_status != "confirmed":
+                other_active = conn.execute(
+                    """
+                    SELECT id FROM extractions
+                    WHERE session_id = ? AND fact_key = ? AND id != ? AND review_status != 'rejected'
+                    """,
+                    (session_id, fact_key, extraction_id),
+                ).fetchall()
+                if not other_active:
+                    conn.execute("DELETE FROM facts WHERE session_id = ? AND key = ?", (session_id, fact_key))
+            record_audit(
+                conn,
+                session_id,
+                "extraction_rejected",
+                {"extraction_id": extraction_id, "key": fact_key},
+            )
+        else:  # leave_unresolved
+            conn.execute(
+                """
+                UPDATE extractions
+                SET review_status = 'unresolved', status = 'proposed', value_json = ?, reviewed_at = ?
+                WHERE session_id = ? AND id = ?
+                """,
+                (json.dumps(current_ext_value), now, session_id, extraction_id),
+            )
+            record_audit(
+                conn,
+                session_id,
+                "extraction_left_unresolved",
+                {"extraction_id": extraction_id, "key": fact_key},
+            )
+
+    updated = get_extraction(conn, session_id, extraction_id)
+    assert updated is not None
+    return updated
 
 
 def get_extraction(
